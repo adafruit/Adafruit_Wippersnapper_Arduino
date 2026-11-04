@@ -17,6 +17,7 @@
 #define WS_EXPANDER_CONTROLLER_H
 #include "drivers/drv_ads1015.h"
 #include "drivers/drv_ads1115.h"
+#include "drivers/drv_ads7128.h"
 #include "drivers/drv_aw9523.h"
 #include "drivers/drv_mcp23x08.h"
 #include "drivers/drv_mcp23x17.h"

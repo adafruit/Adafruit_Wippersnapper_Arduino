@@ -124,6 +124,8 @@ bool ExpanderController::AddExpander(const char *device_name, uint8_t i2c_addr,
     drv = new ExpanderADS1015();
   } else if (strcmp(device_name, "ads1115") == 0) {
     drv = new ExpanderADS1115();
+  } else if (strcmp(device_name, "ads7128") == 0) {
+    drv = new ExpanderADS7128();
   } else {
     WS_DEBUG_PRINTLN("[expander] ERROR: Unsupported expander device type!");
     return false;
