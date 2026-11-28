@@ -925,7 +925,9 @@ jobs:
           cp nanopb/pb_common.* nanopb/pb_encode.* nanopb/pb_decode.* src/nanopb
           mv nanopb/pb.h src/nanopb/nanopb.pb.h
       - name: build SAMD platforms
-        run: python3 ci/build_platform.py ${{ matrix.arduino-platform }} --build_timeout 48000
+        # --boards-local-txt installs examples/*/.<platform>.boards.local.txt,
+        # which turns on LTO for the SAMD51 targets (they overflow without it)
+        run: python3 ci/build_platform.py ${{ matrix.arduino-platform }} --build_timeout 48000 --boards-local-txt
       # TEMPORARY (#1175 SAMD flash overflow): flash use per library from the
       # linker map, which ld still writes when the link overflows. Remove
       # before merge.
@@ -1669,7 +1671,10 @@ jobs:
           sed -i 's/^#define WS_DEBUG_PROTO 0 /#define WS_DEBUG_PROTO 1 /' src/wippersnapper.h
           grep -q '^#define WS_DEBUG_PROTO 1 ' src/wippersnapper.h
       - name: Build dev platform
-        run: python3 ci/build_platform.py ${{ matrix.arduino-platform }} --build_timeout 48000
+        # SAMD only: --boards-local-txt installs the example's
+        # .<platform>.boards.local.txt (LTO). Other cores would otherwise get the
+        # repo-root boards.local.txt, which is for ESP32.
+        run: python3 ci/build_platform.py ${{ matrix.arduino-platform }} --build_timeout 48000 ${{ matrix.core == 'samd' && '--boards-local-txt' || '' }}
       - name: Key core downloads by installed core versions
         id: core-key
         if: ${{ !cancelled() }}
