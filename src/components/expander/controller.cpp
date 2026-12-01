@@ -17,7 +17,13 @@
 
 ExpanderController::ExpanderController() {}
 
-ExpanderController::~ExpanderController() {
+ExpanderController::~ExpanderController() { RemoveAll(); }
+
+/*!
+    @brief  Removes every expander, as a checkin that applies its response
+            in full re-adds them. Remove the pins on them first.
+*/
+void ExpanderController::RemoveAll() {
   for (ExpanderHardware *drv : _expanders) {
     delete drv;
   }
@@ -41,6 +47,13 @@ bool ExpanderController::Router(pb_istream_t *stream) {
         "[expander] ERROR: Unable to decode expander B2D envelope");
     return false;
   }
+
+  // A component change the saved checkin response may not have, see
+  // CheckinModel::NoteStandaloneChange()
+  if (b2d.which_payload == ws_expander_B2D_add_tag ||
+      b2d.which_payload == ws_expander_B2D_remove_tag ||
+      b2d.which_payload == ws_expander_B2D_modify_tag)
+    CheckinModel::NoteStandaloneChange(ws_signal_BrokerToDevice_expander_tag);
 
   bool res = false;
   switch (b2d.which_payload) {
@@ -306,6 +319,10 @@ bool ExpanderController::Handle_Remove(ws_expander_Remove *msg) {
   // Find and remove the expander by address
   for (size_t i = 0; i < _expanders.size(); i++) {
     if (_expanders[i]->getAddress() == addr) {
+      // Pins on this expander hold its driver, remove them first
+      Ws->digital_controller->RemovePinsOn(_expanders[i]);
+      Ws->analog_controller->RemovePinsOn(_expanders[i]);
+      Ws->_pwm_controller->RemovePinsOn(_expanders[i]);
       delete _expanders[i];
       _expanders.erase(_expanders.begin() + i);
       did_remove = true;

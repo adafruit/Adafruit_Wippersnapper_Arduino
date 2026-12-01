@@ -119,13 +119,9 @@ public:
                 Pointer to a HardwareSerial instance.
       @param    driver_name
                 The name of the driver.
-      @param    port_name
-                The name of the RX pin for the UART device corresponding to
-     the Serial instance.
   */
-  drvUartUs100(HardwareSerial *hw_serial, const char *driver_name,
-               const char *port_name)
-      : drvUartBase(hw_serial, driver_name, port_name) {
+  drvUartUs100(HardwareSerial *hw_serial, const char *driver_name)
+      : drvUartBase(hw_serial, driver_name) {
     // Handled by drvUartBase constructor
   }
 
@@ -136,13 +132,9 @@ public:
               Pointer to a SoftwareSerial instance.
     @param    driver_name
               The name of the driver.
-    @param   port_name
-              The name of the RX pin for the UART device corresponding to
-    the Serial instance.
 */
-  drvUartUs100(SoftwareSerial *sw_serial, const char *driver_name,
-               const char *port_name)
-      : drvUartBase(sw_serial, driver_name, port_name) {
+  drvUartUs100(SoftwareSerial *sw_serial, const char *driver_name)
+      : drvUartBase(sw_serial, driver_name) {
     // Handled by drvUartBase constructor
   }
 #endif // HAS_SW_SERIAL
@@ -157,17 +149,15 @@ public:
       @returns  True if initialized successfully, False otherwise.
   */
   bool begin() override {
-    // is _hw_serial nullptr?
-    if (_hw_serial == nullptr) {
-      WS_DEBUG_PRINTLN("[uart] ERROR: _hw_serial is null!");
+    Stream *serial = GetSerialStream();
+    if (serial == nullptr) {
+      WS_DEBUG_PRINTLN("[uart] ERROR: US-100 serial port is null!");
       return false;
-    } else {
-      WS_DEBUG_PRINTLN("[uart] _hw_serial is not null, proceeding...");
     }
 
     WS_DEBUG_PRINTLN(
         "[uart] Initializing US-100 Ultrasonic Distance Sensor...");
-    _uart_dev = new UARTDevice(_hw_serial);
+    _uart_dev = new UARTDevice(serial);
     WS_DEBUG_PRINTLN("[uart] Creating GenericDevice...");
     // Create a GenericDevice instance using the UARTDevice
     return _uart_dev->CreateDevice();

@@ -34,7 +34,6 @@ PixelsController::~PixelsController() {
     }
   }
   _num_strands = 0;
-  delete _pixels_model;
 }
 
 /*!
@@ -51,6 +50,13 @@ bool PixelsController::Router(pb_istream_t *stream) {
     WS_DEBUG_PRINTLN("[pixels] ERROR: Unable to decode Pixels B2D envelope");
     return false;
   }
+
+  // A component change the saved checkin response may not have, see
+  // CheckinModel::NoteStandaloneChange()
+  if (b2d.which_payload == ws_pixels_B2D_add_tag ||
+      b2d.which_payload == ws_pixels_B2D_remove_tag ||
+      b2d.which_payload == ws_pixels_B2D_modify_tag)
+    CheckinModel::NoteStandaloneChange(ws_signal_BrokerToDevice_pixels_tag);
 
   // Route based on payload type
   bool res = false;
