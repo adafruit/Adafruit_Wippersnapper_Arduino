@@ -354,16 +354,12 @@ bool ComponentsController::cbServoAdds(pb_istream_t *stream,
   ws_servo_Remove remove_msg = ws_servo_Remove_init_zero;
   strncpy(remove_msg.servo_pin, add_msg.servo_pin,
           sizeof(remove_msg.servo_pin) - 1);
-  // Servo Add does not replace an existing servo, remove it first
+  // Servo Add replaces an existing servo itself
   AddAction action =
       controller->decideAddAction(&raw, ws_signal_BrokerToDevice_servo_tag,
                                   ws_servo_Remove_fields, &remove_msg);
   if (action == ADD_ACTION_SKIP)
     return true;
-  if (action == ADD_ACTION_REPLACE &&
-      !Ws->_servo_controller->Handle_Servo_Remove(&remove_msg))
-    WS_DEBUG_PRINTLN(
-        "[components] ERROR: Failed to remove component to replace");
   if (!controller->recordAdd(ws_signal_BrokerToDevice_servo_tag,
                              Ws->_servo_controller->Handle_Servo_Add(&add_msg)))
     controller->_failed_adds++;
@@ -464,16 +460,12 @@ bool ComponentsController::cbDs18x20Adds(pb_istream_t *stream,
   ws_ds18x20_Remove remove_msg = ws_ds18x20_Remove_init_zero;
   strncpy(remove_msg.onewire_pin, add_msg.onewire_pin,
           sizeof(remove_msg.onewire_pin) - 1);
-  // DS18x20 Add does not replace an existing sensor, remove it first
+  // DS18x20 Add replaces an existing sensor itself
   AddAction action =
       controller->decideAddAction(&raw, ws_signal_BrokerToDevice_ds18x20_tag,
                                   ws_ds18x20_Remove_fields, &remove_msg);
   if (action == ADD_ACTION_SKIP)
     return true;
-  if (action == ADD_ACTION_REPLACE &&
-      !Ws->_ds18x20_controller->Handle_Ds18x20Remove(&remove_msg))
-    WS_DEBUG_PRINTLN(
-        "[components] ERROR: Failed to remove component to replace");
   if (!controller->recordAdd(
           ws_signal_BrokerToDevice_ds18x20_tag,
           Ws->_ds18x20_controller->Handle_Ds18x20Add(&add_msg)))
@@ -503,16 +495,12 @@ bool ComponentsController::cbUartAdds(pb_istream_t *stream,
   ws_uart_Remove remove_msg = ws_uart_Remove_init_zero;
   remove_msg.has_descriptor = add_msg.has_descriptor;
   remove_msg.descriptor = add_msg.descriptor;
-  // UART Add rejects a port already in use, remove it first
+  // UART Add replaces the device on a port already in use itself
   AddAction action =
       controller->decideAddAction(&raw, ws_signal_BrokerToDevice_uart_tag,
                                   ws_uart_Remove_fields, &remove_msg);
   if (action == ADD_ACTION_SKIP)
     return true;
-  if (action == ADD_ACTION_REPLACE &&
-      !Ws->_uart_controller->Handle_UartRemove(&remove_msg))
-    WS_DEBUG_PRINTLN(
-        "[components] ERROR: Failed to remove component to replace");
   if (!controller->recordAdd(ws_signal_BrokerToDevice_uart_tag,
                              Ws->_uart_controller->Handle_UartAdd(&add_msg)))
     controller->_failed_adds++;

@@ -128,11 +128,15 @@ bool UARTController::Handle_UartAdd(ws_uart_Add *msg) {
                                              "Invalid RX pin name");
     return false;
   }
+  // An Add on a port already in use replaces the device on it
   for (UARTHardware *hw : _ports) {
     if (hw->getPortNum() == port) {
-      Ws->error_handler->publishComponentError(msg->descriptor,
-                                               "Port already in use");
-      return false;
+      ws_uart_Remove remove_msg = ws_uart_Remove_init_zero;
+      remove_msg.has_descriptor = msg->has_descriptor;
+      remove_msg.descriptor = msg->descriptor;
+      if (!Handle_UartRemove(&remove_msg))
+        return false;
+      break;
     }
   }
 
@@ -146,7 +150,6 @@ bool UARTController::Handle_UartAdd(ws_uart_Add *msg) {
     delete uart_hardware;
     return false;
   }
-  _ports.push_back(uart_hardware);
 
   // Create a new UartDevice "driver" on the hardware layer (UARTHardware)
   drvUartBase *uart_driver = nullptr;
@@ -219,8 +222,12 @@ bool UARTController::Handle_UartAdd(ws_uart_Add *msg) {
     Ws->error_handler->publishComponentError(
         msg->descriptor, "Failed to initialize UART driver");
     delete uart_driver;
+    delete uart_hardware;
     return false;
   }
+  // Track the port only once its device is up, so a failed Add never leaves
+  // a port without a driver
+  _ports.push_back(uart_hardware);
   _uart_drivers.push_back(uart_driver);
 
   // Print what we added on uart
