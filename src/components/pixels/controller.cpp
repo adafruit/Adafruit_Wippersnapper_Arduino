@@ -26,6 +26,15 @@ PixelsController::PixelsController() {
     @brief  Destructs a PixelsController object
 */
 PixelsController::~PixelsController() {
+  RemoveAll();
+  delete _pixels_model;
+}
+
+/*!
+    @brief  Removes every pixel strand, turning it off, as a checkin that
+   applies its response in full re-adds them.
+*/
+void PixelsController::RemoveAll() {
   for (uint8_t i = 0; i < _num_strands; i++) {
     if (_pixel_strands[i] != nullptr) {
       _pixel_strands[i]->RemoveStrand();
