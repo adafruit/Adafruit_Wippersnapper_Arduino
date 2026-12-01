@@ -14,29 +14,12 @@
  */
 #ifndef WS_CHECKIN_MODEL_H
 #define WS_CHECKIN_MODEL_H
+#include "../components/controller.h" // AddsPass, AddAction
 #include "wippersnapper.h"
 
 #define CHECKIN_SHA_LEN 32 ///< SHA-256 digest length of a checkin response
 
 class wippersnapper; ///< Forward declaration
-
-/*!
-    @brief  Which component adds a decode pass of a checkin response applies.
-*/
-enum CheckinAddsPass {
-  CHECKIN_ADDS_ALL,       ///< Every type (RemoveStaleComponents() marking)
-  CHECKIN_ADDS_EXPANDERS, ///< Expanders only, applied first
-  CHECKIN_ADDS_OTHERS     ///< Every type but expanders
-};
-
-/*!
-    @brief  How to apply a component Add from a checkin response.
-*/
-enum CheckinAction {
-  CHECKIN_ADD,     ///< New component, add it
-  CHECKIN_REPLACE, ///< Existing component changed, replace it
-  CHECKIN_SKIP     ///< Existing component unchanged, leave it alone
-};
 
 /*!
     @brief  A component applied from a checkin response, kept to reconcile
@@ -60,8 +43,6 @@ public:
   bool Checkin(const char *hardware_uid, const char *firmware_version);
   bool ProcessResponse(pb_istream_t *stream);
   bool ProcessComponentAdds(pb_istream_t *stream);
-  uint16_t GetAddsTotal();
-  uint16_t GetAddsFailed();
   bool ValidateResponse();
   void ConfigureControllers();
   bool GotResponse();
@@ -83,40 +64,20 @@ public:
   int32_t GetTotalGPIOPins();
   int32_t GetTotalAnalogPins();
   float GetReferenceVoltage();
+  // Called by ComponentsController while applying checkin component adds
+  AddAction ReconcileAdd(const pb_istream_t *raw, pb_size_t type,
+                         const pb_msgdesc_t *remove_fields,
+                         const void *remove_msg);
+  bool CommitAdd(bool added);
+  // Call right after ReconcileAdd() for the expander being replaced: it
+  // re-finds that expander's entry (_pending) after erasing the pins
+  void ForgetPinComponents();
 
 private:
   static bool
   cbSetupResponse(pb_istream_t *stream, const pb_field_t *field,
                   void **arg); //< Pre-decode callback to set up component_adds
-  static bool cbDigitalAdds(pb_istream_t *stream, const pb_field_t *field,
-                            void **arg);
-  static bool cbAnalogAdds(pb_istream_t *stream, const pb_field_t *field,
-                           void **arg);
-  static bool cbServoAdds(pb_istream_t *stream, const pb_field_t *field,
-                          void **arg);
-  static bool cbPWMAdds(pb_istream_t *stream, const pb_field_t *field,
-                        void **arg);
-  static bool cbPixelsAdds(pb_istream_t *stream, const pb_field_t *field,
-                           void **arg);
-  static bool cbDs18x20Adds(pb_istream_t *stream, const pb_field_t *field,
-                            void **arg);
-  static bool cbUartAdds(pb_istream_t *stream, const pb_field_t *field,
-                         void **arg);
-  static bool cbI2cAdds(pb_istream_t *stream, const pb_field_t *field,
-                        void **arg);
-  static bool cbTelemetryAdds(pb_istream_t *stream, const pb_field_t *field,
-                              void **arg);
-  static bool cbDisplayAdds(pb_istream_t *stream, const pb_field_t *field,
-                            void **arg);
-  static bool cbExpanderAdds(pb_istream_t *stream, const pb_field_t *field,
-                             void **arg);
-  bool decodeAddsPass(pb_istream_t *stream, CheckinAddsPass pass);
-  bool SkipFailedAdd(pb_istream_t *stream, const pb_istream_t *raw,
-                     const char *add_type);
-  CheckinAction ReconcileAdd(const pb_istream_t *raw, pb_size_t type,
-                             const pb_msgdesc_t *remove_fields,
-                             const void *remove_msg);
-  bool CommitAdd(bool added);
+  bool decodeAddsPass(pb_istream_t *stream, AddsPass pass);
   bool IsSleepEnabled();
   ws_sleep_SleepConfig *GetSleepConfig();
   ws_checkin_B2D _CheckinB2D =
@@ -130,14 +91,9 @@ private:
   bool _has_pending = false;  ///< True if _pending awaits CommitAdd()
   bool _wake_checkin = false; ///< True if checking in after a light sleep wake
   bool _mark_only = false;    ///< True while RemoveStaleComponents() marks
-  CheckinAddsPass _adds_pass = CHECKIN_ADDS_ALL; ///< Adds the decode applies
+  AddsPass _adds_pass = ADDS_PASS_ALL;   ///< Adds the decode applies
   std::vector<uint8_t> _stored_response; ///< Raw checkin response, applied
                                          ///< outside the MQTT callback
-  uint16_t _adds_total = 0;              ///< Component adds seen during checkin
-  uint16_t _adds_failed = 0; ///< Component adds that failed during checkin
-  ws_display_Add _display_add =
-      ws_display_Add_init_zero; ///< Display add decode buffer, kept off the
-                                ///< stack (~1.5KB)
 };
 extern wippersnapper *Ws; ///< Wippersnapper V2 instance
 #endif                    // WS_CHECKIN_H

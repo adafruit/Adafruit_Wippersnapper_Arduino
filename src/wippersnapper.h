@@ -150,6 +150,7 @@
 // Components (API v2)
 #include "components/analog/controller.h"
 #include "components/checkin/model.h"
+#include "components/components/controller.h"
 #include "components/digital/controller.h"
 #include "components/display/controller.h"
 #include "components/ds18x20/controller.h"
@@ -201,6 +202,7 @@ class Wippersnapper_FS;
 class WipperSnapper_LittleFS;
 class ws_sdcard;
 class CheckinModel;
+class ComponentsController;
 class ErrorHandler;
 class ExpanderController;
 class SensorModel;
@@ -303,7 +305,9 @@ public:
   // API v2 Components
   CheckinModel *CheckInModel = nullptr;  ///< Instance of CheckinModel class
   ErrorHandler *error_handler = nullptr; ///< Instance of ErrorHandler class
-  SensorModel *sensor_model = nullptr;   ///< Instance of SensorModel class
+  ComponentsController *_components_controller =
+      nullptr;                         ///< Instance of Components controller
+  SensorModel *sensor_model = nullptr; ///< Instance of SensorModel class
   DigitalController *digital_controller =
       nullptr; ///< Instance of Digital controller class
   AnalogController *analog_controller =
