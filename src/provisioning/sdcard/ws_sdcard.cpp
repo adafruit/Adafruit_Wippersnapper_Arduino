@@ -427,6 +427,10 @@ ws_sensor_Type ws_sdcard::ParseSensorType(const char *sensor_type) {
     return ws_sensor_Type_T_NOX_INDEX;
   } else if (strcmp(sensor_type, "tvoc") == 0) {
     return ws_sensor_Type_T_TVOC;
+  } else if (strcmp(sensor_type, "gas-concentration-ppb") == 0) {
+    return ws_sensor_Type_T_GAS_CONCENTRATION_PPB;
+  } else if (strcmp(sensor_type, "gas-concentration-ppm") == 0) {
+    return ws_sensor_Type_T_GAS_CONCENTRATION_PPM;
   } else if (strcmp(sensor_type, "color") == 0) {
     return ws_sensor_Type_T_COLOR;
   } else if (strcmp(sensor_type, "unitless-percent") == 0) {
@@ -1200,6 +1204,10 @@ const char *SensorTypeToSIUnit(ws_sensor_Type sensorType) {
     return "NOX";
   case ws_sensor_Type_T_TVOC:
     return "ppb";
+  case ws_sensor_Type_T_GAS_CONCENTRATION_PPB:
+    return "ppb";
+  case ws_sensor_Type_T_GAS_CONCENTRATION_PPM:
+    return "ppm";
   case ws_sensor_Type_T_BYTES:
     return "bytes";
   case ws_sensor_Type_T_BOOLEAN:

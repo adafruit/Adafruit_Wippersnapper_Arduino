@@ -88,6 +88,12 @@ float GetValueFromSensorsEvent(ws_sensor_Type sensor_type,
   case ws_sensor_Type_T_TVOC:
     value = event->tvoc;
     break;
+  case ws_sensor_Type_T_GAS_CONCENTRATION_PPB:
+    value = event->gas_concentration_ppb;
+    break;
+  case ws_sensor_Type_T_GAS_CONCENTRATION_PPM:
+    value = event->gas_concentration_ppm;
+    break;
   case ws_sensor_Type_T_VOC_INDEX:
     value = event->voc_index;
     break;
