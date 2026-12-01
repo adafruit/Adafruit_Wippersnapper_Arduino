@@ -2,7 +2,7 @@
  * @file drvSen6x.h
  *
  * Device driver for the SEN66 Particulate Matter, Temperature, Humidity, VOC,
- * NOX, and CO2 sensor.
+ * NOX, and CO2 sensor, and the SEN68 (formaldehyde/HCHO instead of CO2).
  *
  * Adafruit invests time and resources providing this open source code,
  * please support Adafruit and open-source hardware by purchasing
@@ -20,6 +20,7 @@
 
 #include "drvBase.h"
 #include <SensirionI2cSen66.h>
+#include <SensirionI2cSen68.h>
 #include <Wire.h>
 
 /// Datasheet 4.3.3: fan speed is unchecked for the first 10s (settling); PM
@@ -46,12 +47,14 @@ public:
       @param    mux_channel
                 The I2C multiplexer channel.
       @param    driver_name
-                The name of the driver.
+                The name of the driver. "sen68" selects the SEN68, which
+                reports formaldehyde (HCHO) in place of CO2.
   */
   /*******************************************************************************/
   drvSen6x(TwoWire *i2c, uint16_t sensorAddress, uint32_t mux_channel,
            const char *driver_name)
       : drvBase(i2c, sensorAddress, mux_channel, driver_name) {
+    _isSen68 = strcmp(driver_name, "sen68") == 0;
     _massConcentrationPm1p0 = NAN;
     _massConcentrationPm2p5 = NAN;
     _massConcentrationPm4p0 = NAN;
@@ -61,6 +64,7 @@ public:
     _vocIndex = NAN;
     _noxIndex = NAN;
     _co2 = 0uL;
+    _hcho = NAN;
   }
 
   /*******************************************************************************/
@@ -70,13 +74,21 @@ public:
   */
   /*******************************************************************************/
   bool begin() {
-    _sen = new SensirionI2cSen66();
-    _sen->begin(*_i2c, (uint8_t)_address);
-    uint16_t error_stop = _sen->deviceReset();
+    uint16_t error_stop;
+    if (_isSen68) {
+      _sen68 = new SensirionI2cSen68();
+      _sen68->begin(*_i2c, (uint8_t)_address);
+      error_stop = _sen68->deviceReset();
+    } else {
+      _sen = new SensirionI2cSen66();
+      _sen->begin(*_i2c, (uint8_t)_address);
+      error_stop = _sen->deviceReset();
+    }
     if (error_stop != 0) {
       return false;
     }
-    uint16_t error_start = _sen->startContinuousMeasurement();
+    uint16_t error_start = _isSen68 ? _sen68->startContinuousMeasurement()
+                                    : _sen->startContinuousMeasurement();
     if (error_start != 0) {
       return false;
     }
@@ -102,7 +114,9 @@ public:
   bool IsSensorReady() override {
     bool isDataReady = false;
     uint8_t padding = 0x0;
-    return (_sen->getDataReady(padding, isDataReady) == 0) && isDataReady;
+    uint16_t error = _isSen68 ? _sen68->getDataReady(padding, isDataReady)
+                              : _sen->getDataReady(padding, isDataReady);
+    return (error == 0) && isDataReady;
   }
 
   /*******************************************************************************/
@@ -115,13 +129,25 @@ public:
   */
   /*******************************************************************************/
   bool ReadSensorData() override {
-    if (_sen->readDeviceStatus(_status) != 0)
-      return false;
-    uint16_t pm1, pm25, pm4, pm10, co2;
+    uint16_t pm1, pm25, pm4, pm10, co2 = 0xFFFF, hcho = 0xFFFF;
     int16_t rh, t, voc, nox;
-    if (_sen->readMeasuredValuesAsIntegers(pm1, pm25, pm4, pm10, rh, t, voc,
-                                           nox, co2) != 0)
-      return false;
+    if (_isSen68) {
+      // The SEN68 status word has the same bit layout as the SEN66 one
+      SEN68DeviceStatus status68 = {};
+      if (_sen68->readDeviceStatus(status68) != 0)
+        return false;
+      _status.value = status68.value;
+      // SEN68 reads with command 0x0467: HCHO takes the CO2 slot
+      if (_sen68->readMeasuredValuesAsIntegers(pm1, pm25, pm4, pm10, rh, t, voc,
+                                               nox, hcho) != 0)
+        return false;
+    } else {
+      if (_sen->readDeviceStatus(_status) != 0)
+        return false;
+      if (_sen->readMeasuredValuesAsIntegers(pm1, pm25, pm4, pm10, rh, t, voc,
+                                             nox, co2) != 0)
+        return false;
+    }
     // Datasheet 4.8.8: 0xFFFF (uint16) / 0x7FFF (int16) mean "unknown" - e.g.
     // CO2 for the first 5-6s, VOC/NOx for the first 10-11s. The SEN66 library
     // returns them unscaled (3276.7, 6553.5 ...), so map them to NAN here.
@@ -134,6 +160,7 @@ public:
     _vocIndex = voc == 0x7FFF ? NAN : voc / 10.0f;
     _noxIndex = nox == 0x7FFF ? NAN : nox / 10.0f;
     _co2 = co2;
+    _hcho = hcho == 0xFFFF ? NAN : hcho / 10.0f;
     return true;
   }
 
@@ -293,26 +320,47 @@ public:
   /*******************************************************************************/
   bool getEventCO2(sensors_event_t *co2Event) {
     // 0xFFFF = unknown (first 5-6s); co22Error = CO2 sensor fault
-    if (!AttemptRead() || _co2 == 0xFFFF || _status.co22Error) {
+    if (_isSen68 || !AttemptRead() || _co2 == 0xFFFF || _status.co22Error) {
       return false;
     }
     co2Event->CO2 = _co2;
     return true;
   }
 
+  /*******************************************************************************/
+  /*!
+      @brief    Gets the SEN68 sensor's formaldehyde (HCHO) reading.
+      @param    gasEvent
+                  Adafruit Sensor event for gas concentration, in ppb
+      @returns  True if the sensor value was obtained successfully, False
+                otherwise (always False for models without HCHO).
+  */
+  /*******************************************************************************/
+  bool getEventGasConcentrationPPB(sensors_event_t *gasEvent) {
+    // 0xFFFF = unknown (start-up); hchoError = HCHO sensor fault
+    if (!_isSen68 || !AttemptRead() || isnan(_hcho) || _status.hchoError) {
+      return false;
+    }
+    gasEvent->gas_concentration_ppb = _hcho;
+    return true;
+  }
+
 protected:
-  SensirionI2cSen66 *_sen = nullptr; ///< SEN6X driver object
-  float _massConcentrationPm1p0;     ///< PM1.0 mass concentration
-  float _massConcentrationPm2p5;     ///< PM2.5 mass concentration
-  float _massConcentrationPm4p0;     ///< PM4.0 mass concentration
-  float _massConcentrationPm10p0;    ///< PM10.0 mass concentration
-  float _ambientHumidity;            ///< Ambient humidity
-  float _ambientTemperature;         ///< Ambient temperature
-  float _vocIndex;                   ///< VOC index
-  float _noxIndex;                   ///< NOx index
-  uint16_t _co2;                     ///< CO2 value
-  SEN66DeviceStatus _status = {};    ///< Last device status word
-  ulong _start_ms = 0;               ///< millis() measurement started
+  SensirionI2cSen66 *_sen = nullptr;   ///< SEN6X driver object
+  SensirionI2cSen68 *_sen68 = nullptr; ///< SEN68 driver object
+  bool _isSen68 = false;               ///< True if the device is a SEN68
+  float _massConcentrationPm1p0;       ///< PM1.0 mass concentration
+  float _massConcentrationPm2p5;       ///< PM2.5 mass concentration
+  float _massConcentrationPm4p0;       ///< PM4.0 mass concentration
+  float _massConcentrationPm10p0;      ///< PM10.0 mass concentration
+  float _ambientHumidity;              ///< Ambient humidity
+  float _ambientTemperature;           ///< Ambient temperature
+  float _vocIndex;                     ///< VOC index
+  float _noxIndex;                     ///< NOx index
+  uint16_t _co2;                       ///< CO2 value
+  float _hcho;                         ///< Formaldehyde (HCHO), in ppb
+  SEN66DeviceStatus _status = {};      ///< Last device status word
+  ulong _start_ms = 0;                 ///< millis() measurement started
 };
 
 #endif // DRV_SEN6X_H

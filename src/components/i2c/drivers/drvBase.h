@@ -912,6 +912,30 @@ public:
   virtual bool getEventTVOC(sensors_event_t *tvocEvent) { return false; }
 
   /*!
+      @brief    Gets a sensor's gas concentration, in parts per billion. The
+                gas measured depends on the sensor (e.g. formaldehyde/HCHO).
+      @param    gasEvent
+                Adafruit Sensor event, populate gas_concentration_ppb.
+      @returns  True if the sensor value was obtained successfully, False
+                otherwise.
+  */
+  virtual bool getEventGasConcentrationPPB(sensors_event_t *gasEvent) {
+    return false;
+  }
+
+  /*!
+      @brief    Gets a sensor's gas concentration, in parts per million. The
+                gas measured depends on the sensor (e.g. CO, NO2).
+      @param    gasEvent
+                Adafruit Sensor event, populate gas_concentration_ppm.
+      @returns  True if the sensor value was obtained successfully, False
+                otherwise.
+  */
+  virtual bool getEventGasConcentrationPPM(sensors_event_t *gasEvent) {
+    return false;
+  }
+
+  /*!
       @brief    Base implementation - Reads an ambient temperature sensor (°C).
                 Expects value to return in the proper SI unit.
       @param    tempEvent
@@ -1312,8 +1336,17 @@ public:
        [this](sensors_event_t *event) -> bool {
          return this->getEventNOxIndex(event);
        }},
-      {ws_sensor_Type_T_TVOC, [this](sensors_event_t *event) -> bool {
+      {ws_sensor_Type_T_TVOC,
+       [this](sensors_event_t *event) -> bool {
          return this->getEventTVOC(event);
+       }},
+      {ws_sensor_Type_T_GAS_CONCENTRATION_PPB,
+       [this](sensors_event_t *event) -> bool {
+         return this->getEventGasConcentrationPPB(event);
+       }},
+      {ws_sensor_Type_T_GAS_CONCENTRATION_PPM,
+       [this](sensors_event_t *event) -> bool {
+         return this->getEventGasConcentrationPPM(event);
        }}}; ///< SensorType to function call map
 
   ws_i2c_Add_TypesEntry
