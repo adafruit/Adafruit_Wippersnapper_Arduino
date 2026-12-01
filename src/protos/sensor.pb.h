@@ -50,8 +50,8 @@ typedef enum _ws_sensor_Type {
     ws_sensor_Type_T_TVOC = 35, /* * Values are in parts per billion (ppb), "${$v} ppb". */
     ws_sensor_Type_T_BYTES = 36, /* * Values are in bytes, "${$v} bytes". */
     ws_sensor_Type_T_BOOLEAN = 37, /* * Values are boolean, "Boolean Value: ${$v}". */
-    ws_sensor_Type_T_GAS_CONCENTRATION_PPB = 38, /* * Gas concentration in parts per billion (ppb), gas species set by the component (e.g. formaldehyde/HCHO), "${$v} ppb". */
-    ws_sensor_Type_T_GAS_CONCENTRATION_PPM = 39 /* * Gas concentration in parts per million (ppm), gas species set by the component (e.g. CO, NO2), "${$v} ppm". */
+    ws_sensor_Type_T_GAS_CONCENTRATION_PPB = 38, /* * Gas concentration in ppb, gas set by component (e.g. HCHO), "${$v} ppb". */
+    ws_sensor_Type_T_GAS_CONCENTRATION_PPM = 39 /* * Gas concentration in ppm, gas set by component (e.g. CO), "${$v} ppm". */
 } ws_sensor_Type;
 
 /* Struct definitions */
