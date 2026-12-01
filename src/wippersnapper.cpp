@@ -124,8 +124,9 @@ wippersnapper::~wippersnapper() {
     @brief    Disconnects from Adafruit IO+ wippersnapper.
     @param    wifi_off  If true, turns off WiFi radio. If false, keeps WiFi
                         driver initialized for quick reconnection.
+    @return   True if disconnected from the network, False otherwise.
 */
-void wippersnapper::disconnect(bool wifi_off) { _disconnect(wifi_off); }
+bool wippersnapper::disconnect(bool wifi_off) { return _disconnect(wifi_off); }
 
 // Concrete class definition for abstract classes
 
@@ -142,11 +143,13 @@ void wippersnapper::_connect() {
     @param    wifi_off
               If true, turns off WiFi radio. If false, keeps WiFi
               driver initialized for quick reconnection.
+    @return   True if disconnected from the network, False otherwise.
 */
-void wippersnapper::_disconnect(bool wifi_off) {
+bool wippersnapper::_disconnect(bool wifi_off) {
   (void)wifi_off; // Avoid unused parameter warning for some network interfaces
   WS_DEBUG_PRINTLN("wippersnapper::_disconnect()");
   WS_DEBUG_PRINTLN("ERROR: Please define a network interface!");
+  return false;
 }
 
 /*!
@@ -323,9 +326,12 @@ void wippersnapper::provision() {
 bool applyCheckinResponse(pb_istream_t *stream) {
   // Hash the raw response before decoding, the second decode pass applies
   // component adds. On a light sleep wake an unchanged response is already
-  // applied, any other checkin applies it in full.
+  // applied, unless a standalone message has changed what is applied since,
+  // any other checkin applies it in full.
+  uint64_t standalone_changes = CheckinModel::TakeStandaloneChanges();
   bool changed = Ws->CheckInModel->ResponseChanged(stream);
-  if (Ws->CheckInModel->IsWakeCheckin() && !changed) {
+  if (Ws->CheckInModel->IsWakeCheckin() && !changed &&
+      standalone_changes == 0) {
     WS_DEBUG_PRINTLN("[checkin] Response unchanged since last checkin");
     return Ws->CheckInModel->SkipResponse(stream);
   }
@@ -336,6 +342,9 @@ bool applyCheckinResponse(pb_istream_t *stream) {
   }
 
   if (Ws->CheckInModel->IsWakeCheckin()) {
+    // Rebuild the component types a standalone message changed, their
+    // applied state is unknown
+    Ws->CheckInModel->RebuildChangedTypes(standalone_changes);
     // Remove components applied from an earlier response but not in this
     // one, before adding new ones that may reuse their pins
     Ws->CheckInModel->RemoveStaleComponents(stream);
@@ -715,12 +724,15 @@ bool wippersnapper::generateWSTopics() {
               The error message to write to the serial and filesystem.
 */
 void wippersnapper::errorWriteHangV2(const char *error) {
-  // Print error
-  WS_DEBUG_PRINTLNVAR(error);
 #ifdef USE_TINYUSB
+  // Print error and write it to the boot file
   _fileSystemV2->writeToBootOut(error);
+  _fileSystemV2->writeToBootOut("\n");
   TinyUSBDevice.attach();
   delay(500);
+#else
+  // Print error
+  WS_DEBUG_PRINTLNVAR(error);
 #endif
   // Signal and hang forever
   while (1) {
@@ -1495,6 +1507,11 @@ void wippersnapper::run() {
     // Sleep is enabled: feed the TWDT and hand control to loopSleep()
     WS_DEBUG_PRINTLN("[app] Sleep enabled, entering loopSleep()");
     Ws->_wdt->feed();
+    // Start a fresh cycle, a previous one may have been cut short by a
+    // SleepConfig disabling sleep, leaving a stale timer and controller flags
+    ResetAllControllerFlags();
+    _loop_start_time = 0;
+    _loop_timer_started = false;
     // A checkin after a light sleep wake may disable sleep again
     while (Ws->_sleep_controller->isSleepEnabled()) {
       loopSleep();
@@ -1555,11 +1572,9 @@ void wippersnapper::loopSleep() {
   // component-driven sleep readiness or by global timestamp expiration.
 
   // Track when the loop started for run duration timeout
-  static unsigned long loop_start_time = 0;
-  static bool loop_timer_started = false;
-  if (!loop_timer_started) {
-    loop_start_time = millis();
-    loop_timer_started = true;
+  if (!_loop_timer_started) {
+    _loop_start_time = millis();
+    _loop_timer_started = true;
   }
 
   Ws->_wdt->feed();
@@ -1614,7 +1629,7 @@ void wippersnapper::loopSleep() {
   // hard-deadline and the MCU sleeps regardless of controller status
   bool has_deadline_expired = false;
   if (Ws->_sleep_controller->getRunDurationMs() > 0 &&
-      (millis() - loop_start_time) >=
+      (millis() - _loop_start_time) >=
           Ws->_sleep_controller->getRunDurationMs()) {
     has_deadline_expired = true;
   }
@@ -1640,14 +1655,27 @@ void wippersnapper::loopSleep() {
   // Reset all flags and variables for use in the next loopsleep() (for light
   // sleep mode)
   ResetAllControllerFlags();
-  loop_start_time = 0;
-  loop_timer_started = false;
+  _loop_start_time = 0;
+  _loop_timer_started = false;
 
   // Disconnect from MQTT Broker and WiFi before sleep to prevent issues with
   // connection state on-wake
-  if (!Ws->_sdCardV2->isModeOffline() && Ws->_mqttV2 != nullptr)
-    Ws->_mqttV2->disconnect();
-  disconnect(true);
+  if (!Ws->_sdCardV2->isModeOffline() && Ws->_mqttV2 != nullptr) {
+    if (Ws->_mqttV2->disconnect()) {
+      WS_DEBUG_PRINTLN("[app] Disconnected from IO.");
+    } else {
+      WS_DEBUG_PRINTLN("[app] Failed to disconnect from IO.");
+    }
+  }
+  // wait a bit before attempting to disconnect from WiFi
+  delay(500);
+
+  // Attempt to disconnect from WiFi
+  if (disconnect(true)) {
+    WS_DEBUG_PRINTLN("[app] Disconnected from WiFi.");
+  } else {
+    WS_DEBUG_PRINTLN("[app] Failed to disconnect from WiFi.");
+  }
 
   // Enter sleep
   if (all_controllers_complete) {
