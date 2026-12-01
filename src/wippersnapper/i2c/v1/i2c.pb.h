@@ -62,8 +62,8 @@ typedef enum _wippersnapper_i2c_v1_SensorType {
     wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_VOC_INDEX = 33, /* * Values are an index from 1-500 with 100 being normal, "${$v} VOC". */
     wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_NOX_INDEX = 34, /* * Values are an index from 1-500 with 100 being normal, "${$v} NOx". */
     wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_TVOC = 35, /* * Values are in parts per billion (ppb), "${$v} ppb". */
-    wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPB = 36, /* * Gas concentration in parts per billion (ppb), gas species set by the component (e.g. formaldehyde/HCHO), "${$v} ppb". */
-    wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPM = 37 /* * Gas concentration in parts per million (ppm), gas species set by the component (e.g. CO, NO2), "${$v} ppm". */
+    wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPB = 36, /* * Gas concentration in ppb, gas set by component (e.g. HCHO), "${$v} ppb". */
+    wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPM = 37 /* * Gas concentration in ppm, gas set by component (e.g. CO), "${$v} ppm". */
 } wippersnapper_i2c_v1_SensorType;
 
 /* *
