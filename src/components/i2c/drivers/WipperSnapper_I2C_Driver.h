@@ -109,6 +109,12 @@ public:
     case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_TVOC:
       _TVOCSensorPeriod = sensorPeriod;
       break;
+    case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPB:
+      _gasConcentrationPPBPeriod = sensorPeriod;
+      break;
+    case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPM:
+      _gasConcentrationPPMPeriod = sensorPeriod;
+      break;
     case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_ALTITUDE:
       _altitudeSensorPeriod = sensorPeriod;
       break;
@@ -328,6 +334,118 @@ public:
   virtual bool getEventTVOC(sensors_event_t *tvocEvent) {
     (void)tvocEvent; // Parameter is intentionally unused in this virtual
                      // function.
+    return false;
+  }
+
+  /********************** SENSOR_TYPE: GAS_CONCENTRATION_PPB
+   * **********************/
+  /*********************************************************************************/
+  /*!
+      @brief    Base implementation - Returns the gas concentration (ppb)
+                sensor's period, if set.
+      @returns  Time when the gas concentration (ppb) sensor should be
+                polled, in seconds.
+  */
+  /*********************************************************************************/
+  virtual long getSensorGasConcentrationPPBPeriod() {
+    return _gasConcentrationPPBPeriod;
+  }
+
+  /*********************************************************************************/
+  /*!
+      @brief    Base implementation - Returns the previous time interval at
+                which the gas concentration (ppb) sensor was queried last.
+      @returns  Time when the gas concentration (ppb) sensor was last
+                queried, in seconds.
+  */
+  /*********************************************************************************/
+  virtual long getSensorGasConcentrationPPBPeriodPrv() {
+    return _gasConcentrationPPBPeriodPrv;
+  }
+
+  /*******************************************************************************/
+  /*!
+      @brief    Sets a timestamp for when the gas concentration (ppb)
+                sensor was queried.
+      @param    period
+                The time when the gas concentration (ppb) sensor was
+                queried last.
+  */
+  /*******************************************************************************/
+  virtual void setSensorGasConcentrationPPBPeriodPrv(long period) {
+    _gasConcentrationPPBPeriodPrv = period;
+  }
+
+  /*******************************************************************************/
+  /*!
+      @brief    Gets a sensor's gas concentration value, in parts per billion
+                (ppb). The gas measured depends on the sensor (e.g.
+                formaldehyde/HCHO).
+      @param    gasEvent
+                Adafruit Sensor event, populate gas_concentration_ppb.
+      @returns  True if the sensor value was obtained successfully, False
+                otherwise.
+  */
+  /*******************************************************************************/
+  virtual bool getEventGasConcentrationPPB(sensors_event_t *gasEvent) {
+    (void)gasEvent; // Parameter is intentionally unused in this virtual
+                    // function.
+    return false;
+  }
+
+  /********************** SENSOR_TYPE: GAS_CONCENTRATION_PPM
+   * **********************/
+  /*********************************************************************************/
+  /*!
+      @brief    Base implementation - Returns the gas concentration (ppm)
+                sensor's period, if set.
+      @returns  Time when the gas concentration (ppm) sensor should be
+                polled, in seconds.
+  */
+  /*********************************************************************************/
+  virtual long getSensorGasConcentrationPPMPeriod() {
+    return _gasConcentrationPPMPeriod;
+  }
+
+  /*********************************************************************************/
+  /*!
+      @brief    Base implementation - Returns the previous time interval at
+                which the gas concentration (ppm) sensor was queried last.
+      @returns  Time when the gas concentration (ppm) sensor was last
+                queried, in seconds.
+  */
+  /*********************************************************************************/
+  virtual long getSensorGasConcentrationPPMPeriodPrv() {
+    return _gasConcentrationPPMPeriodPrv;
+  }
+
+  /*******************************************************************************/
+  /*!
+      @brief    Sets a timestamp for when the gas concentration (ppm)
+                sensor was queried.
+      @param    period
+                The time when the gas concentration (ppm) sensor was
+                queried last.
+  */
+  /*******************************************************************************/
+  virtual void setSensorGasConcentrationPPMPeriodPrv(long period) {
+    _gasConcentrationPPMPeriodPrv = period;
+  }
+
+  /*******************************************************************************/
+  /*!
+      @brief    Gets a sensor's gas concentration value, in parts per million
+                (ppm). The gas measured depends on the sensor (e.g.
+                CO, NO2).
+      @param    gasEvent
+                Adafruit Sensor event, populate gas_concentration_ppm.
+      @returns  True if the sensor value was obtained successfully, False
+                otherwise.
+  */
+  /*******************************************************************************/
+  virtual bool getEventGasConcentrationPPM(sensors_event_t *gasEvent) {
+    (void)gasEvent; // Parameter is intentionally unused in this virtual
+                    // function.
     return false;
   }
 
@@ -1418,6 +1536,16 @@ protected:
       0L; ///< The time period between reading the TVOC sensor's value.
   long _TVOCSensorPeriodPrv =
       PERIOD_24HRS_AGO_MILLIS; ///< The time when the TVOC sensor was last read.
+  long _gasConcentrationPPBPeriod = 0L; ///< The time period between reading
+                                        ///< the gas concentration (ppb) value.
+  long _gasConcentrationPPBPeriodPrv =
+      PERIOD_24HRS_AGO_MILLIS; ///< The time when the gas concentration (ppb)
+                               ///< sensor was last read.
+  long _gasConcentrationPPMPeriod = 0L; ///< The time period between reading
+                                        ///< the gas concentration (ppm) value.
+  long _gasConcentrationPPMPeriodPrv =
+      PERIOD_24HRS_AGO_MILLIS; ///< The time when the gas concentration (ppm)
+                               ///< sensor was last read.
   long _altitudeSensorPeriod =
       0L; ///< The time period between reading the altitude sensor's value.
   long _altitudeSensorPeriodPrv =

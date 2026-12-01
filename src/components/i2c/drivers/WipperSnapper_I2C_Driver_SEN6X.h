@@ -2,7 +2,7 @@
  * @file WipperSnapper_I2C_Driver_SEN6X.h
  *
  * Device driver for the SEN66 Particulate Matter, Temperature, Humidity, VOC,
- * NOX, and CO2 sensor.
+ * NOX, and CO2 sensor, and the SEN68 (formaldehyde/HCHO instead of CO2).
  *
  * Adafruit invests time and resources providing this open source code,
  * please support Adafruit and open-source hardware by purchasing
@@ -20,6 +20,7 @@
 
 #include "WipperSnapper_I2C_Driver.h"
 #include <SensirionI2cSen66.h>
+#include <SensirionI2cSen68.h>
 #include <Wire.h>
 
 /**************************************************************************/
@@ -39,12 +40,17 @@ public:
                 The I2C interface.
       @param    sensorAddress
                 7-bit device address.
+      @param    isSen68
+                True for a SEN68, which reports formaldehyde (HCHO) in place
+                of CO2 and needs the SEN68 measurement command.
   */
   /*******************************************************************************/
-  WipperSnapper_I2C_Driver_SEN6X(TwoWire *i2c, uint16_t sensorAddress)
+  WipperSnapper_I2C_Driver_SEN6X(TwoWire *i2c, uint16_t sensorAddress,
+                                 bool isSen68 = false)
       : WipperSnapper_I2C_Driver(i2c, sensorAddress) {
     _i2c = i2c;
     _sensorAddress = sensorAddress;
+    _isSen68 = isSen68;
     _massConcentrationPm1p0 = NAN;
     _massConcentrationPm2p5 = NAN;
     _massConcentrationPm4p0 = NAN;
@@ -54,6 +60,7 @@ public:
     _vocIndex = NAN;
     _noxIndex = NAN;
     _co2 = 0uL;
+    _hcho = NAN;
   }
 
   /*******************************************************************************/
@@ -63,15 +70,23 @@ public:
   */
   /*******************************************************************************/
   bool begin() {
-    _sen = new SensirionI2cSen66();
-    _sen->begin(*_i2c, (uint8_t)_sensorAddress);
-    u_int16_t error_stop = _sen->deviceReset();
+    u_int16_t error_stop;
+    if (_isSen68) {
+      _sen68 = new SensirionI2cSen68();
+      _sen68->begin(*_i2c, (uint8_t)_sensorAddress);
+      error_stop = _sen68->deviceReset();
+    } else {
+      _sen = new SensirionI2cSen66();
+      _sen->begin(*_i2c, (uint8_t)_sensorAddress);
+      error_stop = _sen->deviceReset();
+    }
     if (error_stop != 0) {
       return false;
     }
     // Wait 1 second for sensors to start recording + 100ms for reset command
     delay(1100);
-    u_int16_t error_start = _sen->startContinuousMeasurement();
+    u_int16_t error_start = _isSen68 ? _sen68->startContinuousMeasurement()
+                                     : _sen->startContinuousMeasurement();
     if (error_start != 0) {
       return false;
     }
@@ -98,7 +113,8 @@ public:
     bool isDataReady = false;
     uint8_t padding = 0x0;
     for (int i = 0; i < 2; i++) {
-      uint16_t error = _sen->getDataReady(padding, isDataReady);
+      uint16_t error = _isSen68 ? _sen68->getDataReady(padding, isDataReady)
+                                : _sen->getDataReady(padding, isDataReady);
       if (error == 0 && isDataReady) {
         return true;
       }
@@ -123,10 +139,18 @@ public:
       return false;
     }
 
-    uint16_t error = _sen->readMeasuredValues(
-        _massConcentrationPm1p0, _massConcentrationPm2p5,
-        _massConcentrationPm4p0, _massConcentrationPm10p0, _ambientHumidity,
-        _ambientTemperature, _vocIndex, _noxIndex, _co2);
+    uint16_t error;
+    if (_isSen68) {
+      error = _sen68->readMeasuredValues(
+          _massConcentrationPm1p0, _massConcentrationPm2p5,
+          _massConcentrationPm4p0, _massConcentrationPm10p0, _ambientHumidity,
+          _ambientTemperature, _vocIndex, _noxIndex, _hcho);
+    } else {
+      error = _sen->readMeasuredValues(
+          _massConcentrationPm1p0, _massConcentrationPm2p5,
+          _massConcentrationPm4p0, _massConcentrationPm10p0, _ambientHumidity,
+          _ambientTemperature, _vocIndex, _noxIndex, _co2);
+    }
     if (error != 0) {
       return false;
     }
@@ -287,25 +311,46 @@ public:
   */
   /*******************************************************************************/
   bool getEventCO2(sensors_event_t *co2Event) {
-    if (!ReadSensorData() || _co2 == 0xFFFF) {
+    if (_isSen68 || !ReadSensorData() || _co2 == 0xFFFF) {
       return false;
     }
     co2Event->CO2 = _co2;
     return true;
   }
 
+  /*******************************************************************************/
+  /*!
+      @brief    Gets the SEN68 sensor's formaldehyde (HCHO) reading.
+      @param    gasEvent
+                  Adafruit Sensor event for gas concentration, in ppb
+      @returns  True if the sensor value was obtained successfully, False
+                otherwise (always False for models without HCHO).
+  */
+  /*******************************************************************************/
+  bool getEventGasConcentrationPPB(sensors_event_t *gasEvent) {
+    if (!_isSen68 || !ReadSensorData() || isnan(_hcho) ||
+        _hcho == OVERFLOW_SEN6X) {
+      return false;
+    }
+    gasEvent->gas_concentration_ppb = _hcho;
+    return true;
+  }
+
 protected:
-  SensirionI2cSen66 *_sen = nullptr; ///< SEN6X driver object
-  float _massConcentrationPm1p0;     ///< PM1.0 mass concentration
-  float _massConcentrationPm2p5;     ///< PM2.5 mass concentration
-  float _massConcentrationPm4p0;     ///< PM4.0 mass concentration
-  float _massConcentrationPm10p0;    ///< PM10.0 mass concentration
-  float _ambientHumidity;            ///< Ambient humidity
-  float _ambientTemperature;         ///< Ambient temperature
-  float _vocIndex;                   ///< VOC index
-  float _noxIndex;                   ///< NOx index
-  uint16_t _co2;                     ///< CO2 value
-  ulong _lastRead;                   ///< Last time the sensor was read
+  SensirionI2cSen66 *_sen = nullptr;   ///< SEN6X driver object
+  SensirionI2cSen68 *_sen68 = nullptr; ///< SEN68 driver object
+  bool _isSen68 = false;               ///< True if the device is a SEN68
+  float _massConcentrationPm1p0;       ///< PM1.0 mass concentration
+  float _massConcentrationPm2p5;       ///< PM2.5 mass concentration
+  float _massConcentrationPm4p0;       ///< PM4.0 mass concentration
+  float _massConcentrationPm10p0;      ///< PM10.0 mass concentration
+  float _ambientHumidity;              ///< Ambient humidity
+  float _ambientTemperature;           ///< Ambient temperature
+  float _vocIndex;                     ///< VOC index
+  float _noxIndex;                     ///< NOx index
+  uint16_t _co2;                       ///< CO2 value
+  float _hcho;                         ///< Formaldehyde (HCHO), in ppb
+  ulong _lastRead;                     ///< Last time the sensor was read
 };
 
 #endif // WipperSnapper_I2C_Driver_SEN6X
