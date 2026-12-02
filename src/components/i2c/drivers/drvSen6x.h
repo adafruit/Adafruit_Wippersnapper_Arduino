@@ -1,8 +1,9 @@
 /*!
  * @file drvSen6x.h
  *
- * Device driver for the SEN66 Particulate Matter, Temperature, Humidity, VOC,
- * NOX, and CO2 sensor, and the SEN68 (formaldehyde/HCHO instead of CO2).
+ * Device driver for the Sensirion SEN6x family: SEN60, SEN62, SEN63C, SEN65,
+ * SEN66, SEN68 and SEN69C (particulate matter, plus temperature, humidity,
+ * VOC, NOx, CO2 and formaldehyde depending on the model).
  *
  * Adafruit invests time and resources providing this open source code,
  * please support Adafruit and open-source hardware by purchasing
@@ -19,8 +20,7 @@
 #define DRV_SEN6X_H
 
 #include "drvBase.h"
-#include <SensirionI2cSen66.h>
-#include <SensirionI2cSen68.h>
+#include "sen6x_device.h"
 #include <Wire.h>
 
 /// Datasheet 4.3.3: fan speed is unchecked for the first 10s (settling); PM
@@ -31,7 +31,7 @@
 
 /**************************************************************************/
 /*!
-    @brief  Class that provides a driver interface for the SEN6X sensor.
+    @brief  Class that provides a driver interface for the SEN6x sensors.
 */
 /**************************************************************************/
 class drvSen6x : public drvBase {
@@ -39,7 +39,7 @@ class drvSen6x : public drvBase {
 public:
   /*******************************************************************************/
   /*!
-      @brief    Constructor for a SEN6X sensor.
+      @brief    Constructor for a SEN6x sensor.
       @param    i2c
                 The I2C interface.
       @param    sensorAddress
@@ -47,51 +47,27 @@ public:
       @param    mux_channel
                 The I2C multiplexer channel.
       @param    driver_name
-                The name of the driver. "sen68" selects the SEN68, which
-                reports formaldehyde (HCHO) in place of CO2.
+                The name of the driver, which selects the model, e.g.
+                "sen66". "sen6x" detects the model.
   */
   /*******************************************************************************/
   drvSen6x(TwoWire *i2c, uint16_t sensorAddress, uint32_t mux_channel,
            const char *driver_name)
-      : drvBase(i2c, sensorAddress, mux_channel, driver_name) {
-    _isSen68 = strcmp(driver_name, "sen68") == 0;
-    _massConcentrationPm1p0 = NAN;
-    _massConcentrationPm2p5 = NAN;
-    _massConcentrationPm4p0 = NAN;
-    _massConcentrationPm10p0 = NAN;
-    _ambientHumidity = NAN;
-    _ambientTemperature = NAN;
-    _vocIndex = NAN;
-    _noxIndex = NAN;
-    _co2 = 0uL;
-    _hcho = NAN;
-  }
+      : drvBase(i2c, sensorAddress, mux_channel, driver_name) {}
 
   /*******************************************************************************/
   /*!
-      @brief    Initializes the SEN6X sensor and begins I2C.
+      @brief    Initializes the SEN6x sensor and starts measuring.
       @returns  True if initialized successfully, False otherwise.
   */
   /*******************************************************************************/
   bool begin() {
-    uint16_t error_stop;
-    if (_isSen68) {
-      _sen68 = new SensirionI2cSen68();
-      _sen68->begin(*_i2c, (uint8_t)_address);
-      error_stop = _sen68->deviceReset();
-    } else {
-      _sen = new SensirionI2cSen66();
-      _sen->begin(*_i2c, (uint8_t)_address);
-      error_stop = _sen->deviceReset();
-    }
-    if (error_stop != 0) {
+    if (!_sen.init(_i2c, (uint8_t)_address, _name))
       return false;
-    }
-    uint16_t error_start = _isSen68 ? _sen68->startContinuousMeasurement()
-                                    : _sen->startContinuousMeasurement();
-    if (error_start != 0) {
+    if (!_sen.reset())
       return false;
-    }
+    if (!_sen.startMeasurement())
+      return false;
     // Start-up gates (fan settling, gas-index learning) run from here
     _start_ms = millis();
     return true;
@@ -111,58 +87,32 @@ public:
       @returns  True if a new measurement is ready, False otherwise.
   */
   /*******************************************************************************/
-  bool IsSensorReady() override {
-    bool isDataReady = false;
-    uint8_t padding = 0x0;
-    uint16_t error = _isSen68 ? _sen68->getDataReady(padding, isDataReady)
-                              : _sen->getDataReady(padding, isDataReady);
-    return (error == 0) && isDataReady;
-  }
+  bool IsSensorReady() override { return _sen.dataReady(); }
 
   /*******************************************************************************/
   /*!
-      @brief    Reads all SEN6X metrics in one transaction so every metric in
-                a read pass reflects the same sample. The library only writes
-                the cached members on success, so the last good sample
-                survives a failed read.
+      @brief    Reads the status word and all metrics in one pass so every
+                metric in a read pass reflects the same sample. The cached
+                values are only replaced when the read succeeds, so the last
+                good sample survives a failed read. Values the sensor reports
+                as unknown (e.g. CO2 for the first 5-6s, VOC/NOx for the first
+                10-11s) are NAN.
       @returns  True if the read succeeded, False otherwise.
   */
   /*******************************************************************************/
   bool ReadSensorData() override {
-    uint16_t pm1, pm25, pm4, pm10, co2 = 0xFFFF, hcho = 0xFFFF;
-    int16_t rh, t, voc, nox;
-    if (_isSen68) {
-      // The SEN68 status word has the same bit layout as the SEN66 one
-      SEN68DeviceStatus status68 = {};
-      if (_sen68->readDeviceStatus(status68) != 0)
-        return false;
-      _status.value = status68.value;
-      // SEN68 reads with command 0x0467: HCHO takes the CO2 slot
-      if (_sen68->readMeasuredValuesAsIntegers(pm1, pm25, pm4, pm10, rh, t, voc,
-                                               nox, hcho) != 0)
-        return false;
-    } else {
-      if (_sen->readDeviceStatus(_status) != 0)
-        return false;
-      if (_sen->readMeasuredValuesAsIntegers(pm1, pm25, pm4, pm10, rh, t, voc,
-                                             nox, co2) != 0)
-        return false;
-    }
-    // Datasheet 4.8.8: 0xFFFF (uint16) / 0x7FFF (int16) mean "unknown" - e.g.
-    // CO2 for the first 5-6s, VOC/NOx for the first 10-11s. The SEN66 library
-    // returns them unscaled (3276.7, 6553.5 ...), so map them to NAN here.
-    _massConcentrationPm1p0 = pm1 == 0xFFFF ? NAN : pm1 / 10.0f;
-    _massConcentrationPm2p5 = pm25 == 0xFFFF ? NAN : pm25 / 10.0f;
-    _massConcentrationPm4p0 = pm4 == 0xFFFF ? NAN : pm4 / 10.0f;
-    _massConcentrationPm10p0 = pm10 == 0xFFFF ? NAN : pm10 / 10.0f;
-    _ambientHumidity = rh == 0x7FFF ? NAN : rh / 100.0f;
-    _ambientTemperature = t == 0x7FFF ? NAN : t / 200.0f;
-    _vocIndex = voc == 0x7FFF ? NAN : voc / 10.0f;
-    _noxIndex = nox == 0x7FFF ? NAN : nox / 10.0f;
-    _co2 = co2;
-    _hcho = hcho == 0xFFFF ? NAN : hcho / 10.0f;
-    return true;
+    return _sen.readStatus() && _sen.readMeasurement();
   }
+
+  /*******************************************************************************/
+  /*!
+      @brief    Checks a status bit from the last read.
+      @param    bit
+                One of the SEN6X_STATUS_* bits.
+      @returns  True if the bit is set.
+  */
+  /*******************************************************************************/
+  bool StatusSet(uint32_t bit) { return (_sen.status() & bit) != 0; }
 
   /*******************************************************************************/
   /*!
@@ -172,8 +122,9 @@ public:
   */
   /*******************************************************************************/
   bool PmValid() {
-    return millis() - _start_ms >= SEN6X_PM_STARTUP_MS && !_status.fanError &&
-           !_status.pmError && !_status.fanSpeedWarning;
+    return millis() - _start_ms >= SEN6X_PM_STARTUP_MS &&
+           !StatusSet(SEN6X_STATUS_FAN_ERROR | SEN6X_STATUS_PM_ERROR |
+                      SEN6X_STATUS_FAN_SPEED_WARNING);
   }
 
   /*******************************************************************************/
@@ -184,12 +135,13 @@ public:
   */
   /*******************************************************************************/
   bool GasValid() {
-    return millis() - _start_ms >= SEN6X_INDEX_STARTUP_MS && !_status.gasError;
+    return millis() - _start_ms >= SEN6X_INDEX_STARTUP_MS &&
+           !StatusSet(SEN6X_STATUS_GAS_ERROR);
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN6X's current temperature.
+      @brief    Gets the SEN6x's current temperature.
       @param    tempEvent
                 Pointer to an Adafruit_Sensor event.
       @returns  True if the temperature was obtained successfully, False
@@ -197,16 +149,17 @@ public:
   */
   /*******************************************************************************/
   bool getEventAmbientTemp(sensors_event_t *tempEvent) {
-    if (!AttemptRead() || _status.rhtError || isnan(_ambientTemperature)) {
+    if (!AttemptRead() || StatusSet(SEN6X_STATUS_RHT_ERROR) ||
+        isnan(_sen.temperature)) {
       return false;
     }
-    tempEvent->temperature = _ambientTemperature;
+    tempEvent->temperature = _sen.temperature;
     return true;
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN6X's current relative humidity reading.
+      @brief    Gets the SEN6x's current relative humidity reading.
       @param    humidEvent
                 Pointer to an Adafruit_Sensor event.
       @returns  True if the humidity was obtained successfully, False
@@ -214,19 +167,19 @@ public:
   */
   /*******************************************************************************/
   bool getEventRelativeHumidity(sensors_event_t *humidEvent) {
-    if (!AttemptRead() || _status.rhtError || isnan(_ambientHumidity)) {
+    if (!AttemptRead() || StatusSet(SEN6X_STATUS_RHT_ERROR) ||
+        isnan(_sen.humidity)) {
       return false;
     }
-    humidEvent->relative_humidity = _ambientHumidity;
+    humidEvent->relative_humidity = _sen.humidity;
     return true;
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN6X's current NOX reading.
-                Note: If this value is unknown, which is true for SEN54,
-                NAN is returned. During the first 10..11 seconds after
-                power-on or device reset, this value will be NAN as well.
+      @brief    Gets the SEN6x's current NOX reading.
+                Note: Unknown on models without a gas sensor, and during the
+                first 10..11 seconds after power-on or device reset.
       @param    noxIndexEvent
                   Adafruit Sensor event for NOx Index (0-500, 1 is normal)
       @returns  True if the sensor value was obtained successfully, False
@@ -234,16 +187,16 @@ public:
   */
   /*******************************************************************************/
   bool getEventNOxIndex(sensors_event_t *noxIndexEvent) {
-    if (!AttemptRead() || !GasValid() || isnan(_noxIndex)) {
+    if (!AttemptRead() || !GasValid() || isnan(_sen.noxIndex)) {
       return false;
     }
-    noxIndexEvent->nox_index = _noxIndex;
+    noxIndexEvent->nox_index = _sen.noxIndex;
     return true;
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN6X's current VOC reading.
+      @brief    Gets the SEN6x's current VOC reading.
       @param    vocIndexEvent
                   Adafruit Sensor event for VOC Index (1-500, 100 is normal)
       @returns  True if the sensor value was obtained successfully, False
@@ -251,16 +204,16 @@ public:
   */
   /*******************************************************************************/
   bool getEventVOCIndex(sensors_event_t *vocIndexEvent) {
-    if (!AttemptRead() || !GasValid() || isnan(_vocIndex)) {
+    if (!AttemptRead() || !GasValid() || isnan(_sen.vocIndex)) {
       return false;
     }
-    vocIndexEvent->voc_index = _vocIndex;
+    vocIndexEvent->voc_index = _sen.vocIndex;
     return true;
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN6X sensor's PM1.0 STD reading.
+      @brief    Gets the SEN6x sensor's PM1.0 STD reading.
       @param    pm10StdEvent
                   Adafruit Sensor event for PM1.0
       @returns  True if the sensor value was obtained successfully, False
@@ -268,16 +221,16 @@ public:
   */
   /*******************************************************************************/
   bool getEventPM10_STD(sensors_event_t *pm10StdEvent) {
-    if (!AttemptRead() || !PmValid() || isnan(_massConcentrationPm1p0)) {
+    if (!AttemptRead() || !PmValid() || isnan(_sen.pm1p0)) {
       return false;
     }
-    pm10StdEvent->pm10_std = _massConcentrationPm1p0;
+    pm10StdEvent->pm10_std = _sen.pm1p0;
     return true;
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN6X sensor's PM2.5 STD reading.
+      @brief    Gets the SEN6x sensor's PM2.5 STD reading.
       @param    pm25StdEvent
                   Adafruit Sensor event for PM2.5
       @returns  True if the sensor value was obtained successfully, False
@@ -285,16 +238,16 @@ public:
   */
   /*******************************************************************************/
   bool getEventPM25_STD(sensors_event_t *pm25StdEvent) {
-    if (!AttemptRead() || !PmValid() || isnan(_massConcentrationPm2p5)) {
+    if (!AttemptRead() || !PmValid() || isnan(_sen.pm2p5)) {
       return false;
     }
-    pm25StdEvent->pm25_std = _massConcentrationPm2p5;
+    pm25StdEvent->pm25_std = _sen.pm2p5;
     return true;
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN6X sensor's PM10.0 STD reading.
+      @brief    Gets the SEN6x sensor's PM10.0 STD reading.
       @param    pm100StdEvent
                   Adafruit Sensor event for PM10.0
       @returns  True if the sensor value was obtained successfully, False
@@ -302,16 +255,16 @@ public:
   */
   /*******************************************************************************/
   bool getEventPM100_STD(sensors_event_t *pm100StdEvent) {
-    if (!AttemptRead() || !PmValid() || isnan(_massConcentrationPm10p0)) {
+    if (!AttemptRead() || !PmValid() || isnan(_sen.pm10p0)) {
       return false;
     }
-    pm100StdEvent->pm100_std = _massConcentrationPm10p0;
+    pm100StdEvent->pm100_std = _sen.pm10p0;
     return true;
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN6X sensor's CO2 reading.
+      @brief    Gets the SEN6x sensor's CO2 reading (SEN63C, SEN66, SEN69C).
       @param    co2Event
                   Adafruit Sensor event for CO2
       @returns  True if the sensor value was obtained successfully, False
@@ -319,48 +272,38 @@ public:
   */
   /*******************************************************************************/
   bool getEventCO2(sensors_event_t *co2Event) {
-    // 0xFFFF = unknown (first 5-6s); co22Error = CO2 sensor fault
-    if (_isSen68 || !AttemptRead() || _co2 == 0xFFFF || _status.co22Error) {
+    // NAN = unknown (first 5-6s); CO2 error bits = CO2 sensor fault
+    if (!AttemptRead() || isnan(_sen.co2) ||
+        StatusSet(SEN6X_STATUS_CO2_1_ERROR | SEN6X_STATUS_CO2_2_ERROR)) {
       return false;
     }
-    co2Event->CO2 = _co2;
+    co2Event->CO2 = _sen.co2;
     return true;
   }
 
   /*******************************************************************************/
   /*!
-      @brief    Gets the SEN68 sensor's formaldehyde (HCHO) reading.
+      @brief    Gets the SEN6x sensor's formaldehyde (HCHO) reading (SEN68,
+                SEN69C).
       @param    gasEvent
                   Adafruit Sensor event for gas concentration, in ppb
       @returns  True if the sensor value was obtained successfully, False
-                otherwise (always False for models without HCHO).
+                otherwise.
   */
   /*******************************************************************************/
   bool getEventGasConcentrationPPB(sensors_event_t *gasEvent) {
-    // 0xFFFF = unknown (start-up); hchoError = HCHO sensor fault
-    if (!_isSen68 || !AttemptRead() || isnan(_hcho) || _status.hchoError) {
+    // NAN = unknown (start-up) or not measured; HCHO error = sensor fault
+    if (!AttemptRead() || isnan(_sen.hcho) ||
+        StatusSet(SEN6X_STATUS_HCHO_ERROR)) {
       return false;
     }
-    gasEvent->gas_concentration_ppb = _hcho;
+    gasEvent->gas_concentration_ppb = _sen.hcho;
     return true;
   }
 
 protected:
-  SensirionI2cSen66 *_sen = nullptr;   ///< SEN6X driver object
-  SensirionI2cSen68 *_sen68 = nullptr; ///< SEN68 driver object
-  bool _isSen68 = false;               ///< True if the device is a SEN68
-  float _massConcentrationPm1p0;       ///< PM1.0 mass concentration
-  float _massConcentrationPm2p5;       ///< PM2.5 mass concentration
-  float _massConcentrationPm4p0;       ///< PM4.0 mass concentration
-  float _massConcentrationPm10p0;      ///< PM10.0 mass concentration
-  float _ambientHumidity;              ///< Ambient humidity
-  float _ambientTemperature;           ///< Ambient temperature
-  float _vocIndex;                     ///< VOC index
-  float _noxIndex;                     ///< NOx index
-  uint16_t _co2;                       ///< CO2 value
-  float _hcho;                         ///< Formaldehyde (HCHO), in ppb
-  SEN66DeviceStatus _status = {};      ///< Last device status word
-  ulong _start_ms = 0;                 ///< millis() measurement started
+  Sen6xDevice _sen;    ///< SEN6x protocol and cached measurement
+  ulong _start_ms = 0; ///< millis() measurement started
 };
 
 #endif // DRV_SEN6X_H
