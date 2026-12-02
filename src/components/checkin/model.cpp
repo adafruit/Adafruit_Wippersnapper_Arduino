@@ -217,13 +217,13 @@ bool CheckinModel::ProcessResponse(pb_istream_t *stream) {
     @returns True if the response was decoded, False otherwise.
 */
 bool CheckinModel::ProcessComponentAdds(pb_istream_t *stream) {
-  _adds_total = 0;
-  _adds_failed = 0;
+  Ws->_components_controller->beginAdds(this);
 
   pb_istream_t expanders_stream = *stream;
-  bool decoded = decodeAddsPass(&expanders_stream, CHECKIN_ADDS_EXPANDERS) &&
-                 decodeAddsPass(stream, CHECKIN_ADDS_OTHERS);
-  _adds_pass = CHECKIN_ADDS_ALL;
+  bool decoded = decodeAddsPass(&expanders_stream, ADDS_PASS_EXPANDERS) &&
+                 decodeAddsPass(stream, ADDS_PASS_OTHERS);
+  Ws->_components_controller->endAdds();
+  _adds_pass = ADDS_PASS_ALL;
   return decoded;
 }
 
@@ -237,7 +237,7 @@ bool CheckinModel::ProcessComponentAdds(pb_istream_t *stream) {
             Which component adds to apply.
     @returns True if the response was decoded, False otherwise.
 */
-bool CheckinModel::decodeAddsPass(pb_istream_t *stream, CheckinAddsPass pass) {
+bool CheckinModel::decodeAddsPass(pb_istream_t *stream, AddsPass pass) {
   _adds_pass = pass;
   ws_checkin_B2D adds_pass = ws_checkin_B2D_init_zero;
 
@@ -252,53 +252,6 @@ bool CheckinModel::decodeAddsPass(pb_istream_t *stream, CheckinAddsPass pass) {
     WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(stream));
     return false;
   }
-  return true;
-}
-
-/*!
-    @brief  Returns the number of component adds seen during checkin.
-    @returns Total component adds.
-*/
-uint16_t CheckinModel::GetAddsTotal() { return _adds_total; }
-
-/*!
-    @brief  Returns the number of component adds that failed during checkin.
-    @returns Failed component adds.
-*/
-uint16_t CheckinModel::GetAddsFailed() { return _adds_failed; }
-
-/*!
-    @brief  Skips a component add whose submessage failed to decode, so the
-            remaining adds can still be decoded. Logs only, the failure is
-            not published to IO.
-    @param  stream
-            The add's substream, partially consumed by the failed decode.
-    @param  raw
-            Copy of stream taken before the add was decoded. Must be a
-            buffer stream (pb_istream_from_buffer) so restoring it rewinds.
-    @param  add_type
-            Name of the add type, for the log message.
-    @returns True, so nanopb continues decoding the next add.
-*/
-bool CheckinModel::SkipFailedAdd(pb_istream_t *stream, const pb_istream_t *raw,
-                                 const char *add_type) {
-  WS_DEBUG_PRINT("[checkin] ERROR: Failed to decode ");
-  WS_DEBUG_PRINTVAR(add_type);
-  WS_DEBUG_PRINT(" add: ");
-  WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(stream));
-  // A failed nested decode (packed array overflow, failed callback field)
-  // can return without closing its own substream. stream's bytes_left then
-  // already excludes that nested field while its read position hasn't moved
-  // past it, so draining bytes_left would stop short of the end of this add
-  // and the rest of the response would be misparsed. Rewind to the start of
-  // the add and drain all of it instead.
-  *stream = *raw;
-  // Drain what's left of this add, otherwise nanopb calls the callback
-  // again on the leftover bytes
-  if (stream->bytes_left > 0) {
-    pb_read(stream, NULL, stream->bytes_left);
-  }
-  _adds_failed++;
   return true;
 }
 
@@ -359,44 +312,11 @@ bool CheckinModel::cbSetupResponse(pb_istream_t *stream,
   ws_checkin_Response *response = (ws_checkin_Response *)field->pData;
   CheckinModel *model = (CheckinModel *)*arg;
 
-  // Expanders first: the pins on them need them to exist
-  if (model->_adds_pass != CHECKIN_ADDS_OTHERS) {
-    response->component_adds.expander_adds.funcs.decode = &cbExpanderAdds;
-    response->component_adds.expander_adds.arg = model;
-  }
-  if (model->_adds_pass == CHECKIN_ADDS_EXPANDERS)
+  // Wire the per-type component add callbacks for this pass
+  Ws->_components_controller->wireAddCallbacks(&response->component_adds,
+                                               model->_adds_pass);
+  if (model->_adds_pass == ADDS_PASS_EXPANDERS)
     return true;
-
-  // Set up callbacks for the other component types
-  response->component_adds.digital_adds.funcs.decode = &cbDigitalAdds;
-  response->component_adds.digital_adds.arg = model;
-
-  response->component_adds.analog_adds.funcs.decode = &cbAnalogAdds;
-  response->component_adds.analog_adds.arg = model;
-
-  response->component_adds.servo_adds.funcs.decode = &cbServoAdds;
-  response->component_adds.servo_adds.arg = model;
-
-  response->component_adds.pwm_adds.funcs.decode = &cbPWMAdds;
-  response->component_adds.pwm_adds.arg = model;
-
-  response->component_adds.pixels_adds.funcs.decode = &cbPixelsAdds;
-  response->component_adds.pixels_adds.arg = model;
-
-  response->component_adds.ds18x20_adds.funcs.decode = &cbDs18x20Adds;
-  response->component_adds.ds18x20_adds.arg = model;
-
-  response->component_adds.uart_adds.funcs.decode = &cbUartAdds;
-  response->component_adds.uart_adds.arg = model;
-
-  response->component_adds.i2c_adds.funcs.decode = &cbI2cAdds;
-  response->component_adds.i2c_adds.arg = model;
-
-  response->component_adds.telemetry_adds.funcs.decode = &cbTelemetryAdds;
-  response->component_adds.telemetry_adds.arg = model;
-
-  response->component_adds.display_adds.funcs.decode = &cbDisplayAdds;
-  response->component_adds.display_adds.arg = model;
 
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
   // sleep_config.ext0s is a callback field, decode it into the sleep model
@@ -406,372 +326,6 @@ bool CheckinModel::cbSetupResponse(pb_istream_t *stream,
 
   // Return true WITHOUT consuming the stream - nanopb will continue
   // to decode the Response submessage with our callback now set up
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding Digital Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbDigitalAdds(pb_istream_t *stream, const pb_field_t *field,
-                                 void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_digital_Add add_msg = ws_digital_Add_init_zero;
-  if (!pb_decode(stream, ws_digital_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "digital");
-  }
-  ws_digital_Remove remove_msg = ws_digital_Remove_init_zero;
-  strncpy(remove_msg.pin, add_msg.pin, sizeof(remove_msg.pin) - 1);
-  // Digital Add replaces an existing pin itself
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_digital_tag,
-                          ws_digital_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (!model->CommitAdd(Ws->digital_controller->Handle_Digital_Add(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding Analog Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbAnalogAdds(pb_istream_t *stream, const pb_field_t *field,
-                                void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_analog_Add add_msg = ws_analog_Add_init_zero;
-  if (!pb_decode(stream, ws_analog_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "analog");
-  }
-  ws_analog_Remove remove_msg = ws_analog_Remove_init_zero;
-  strncpy(remove_msg.pin, add_msg.pin, sizeof(remove_msg.pin) - 1);
-  // Analog Add replaces an existing pin itself
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_analog_tag,
-                          ws_analog_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (!model->CommitAdd(Ws->analog_controller->Handle_Analog_Add(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding Servo Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbServoAdds(pb_istream_t *stream, const pb_field_t *field,
-                               void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_servo_Add add_msg = ws_servo_Add_init_zero;
-  if (!pb_decode(stream, ws_servo_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "servo");
-  }
-  ws_servo_Remove remove_msg = ws_servo_Remove_init_zero;
-  strncpy(remove_msg.servo_pin, add_msg.servo_pin,
-          sizeof(remove_msg.servo_pin) - 1);
-  // Servo Add does not replace an existing servo, remove it first
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_servo_tag,
-                          ws_servo_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (action == CHECKIN_REPLACE &&
-      !Ws->_servo_controller->Handle_Servo_Remove(&remove_msg))
-    WS_DEBUG_PRINTLN("[checkin] ERROR: Failed to remove component to replace");
-  if (!model->CommitAdd(Ws->_servo_controller->Handle_Servo_Add(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding PWM Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbPWMAdds(pb_istream_t *stream, const pb_field_t *field,
-                             void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_pwm_Add add_msg = ws_pwm_Add_init_zero;
-  if (!pb_decode(stream, ws_pwm_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "pwm");
-  }
-  ws_pwm_Remove remove_msg = ws_pwm_Remove_init_zero;
-  strncpy(remove_msg.pin, add_msg.pin, sizeof(remove_msg.pin) - 1);
-  // PWM Add replaces an existing pin itself
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_pwm_tag,
-                          ws_pwm_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (!model->CommitAdd(Ws->_pwm_controller->Handle_PWM_Add(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding Pixels Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbPixelsAdds(pb_istream_t *stream, const pb_field_t *field,
-                                void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_pixels_Add add_msg = ws_pixels_Add_init_zero;
-  if (!pb_decode(stream, ws_pixels_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "pixels");
-  }
-  ws_pixels_Remove remove_msg = ws_pixels_Remove_init_zero;
-  strncpy(remove_msg.pin_data, add_msg.pin_data,
-          sizeof(remove_msg.pin_data) - 1);
-  // Pixels Add does not replace an existing strand, remove it first
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_pixels_tag,
-                          ws_pixels_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (action == CHECKIN_REPLACE &&
-      !Ws->_pixels_controller->Handle_Pixels_Remove(&remove_msg))
-    WS_DEBUG_PRINTLN("[checkin] ERROR: Failed to remove component to replace");
-  if (!model->CommitAdd(Ws->_pixels_controller->Handle_Pixels_Add(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding DS18x20 Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbDs18x20Adds(pb_istream_t *stream, const pb_field_t *field,
-                                 void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_ds18x20_Add add_msg = ws_ds18x20_Add_init_zero;
-  if (!pb_decode(stream, ws_ds18x20_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "ds18x20");
-  }
-  ws_ds18x20_Remove remove_msg = ws_ds18x20_Remove_init_zero;
-  strncpy(remove_msg.onewire_pin, add_msg.onewire_pin,
-          sizeof(remove_msg.onewire_pin) - 1);
-  // DS18x20 Add does not replace an existing sensor, remove it first
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_ds18x20_tag,
-                          ws_ds18x20_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (action == CHECKIN_REPLACE &&
-      !Ws->_ds18x20_controller->Handle_Ds18x20Remove(&remove_msg))
-    WS_DEBUG_PRINTLN("[checkin] ERROR: Failed to remove component to replace");
-  if (!model->CommitAdd(Ws->_ds18x20_controller->Handle_Ds18x20Add(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding UART Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbUartAdds(pb_istream_t *stream, const pb_field_t *field,
-                              void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_uart_Add add_msg = ws_uart_Add_init_zero;
-  if (!pb_decode(stream, ws_uart_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "uart");
-  }
-  ws_uart_Remove remove_msg = ws_uart_Remove_init_zero;
-  remove_msg.has_descriptor = add_msg.has_descriptor;
-  remove_msg.descriptor = add_msg.descriptor;
-  // UART Add rejects a port already in use, remove it first
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_uart_tag,
-                          ws_uart_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (action == CHECKIN_REPLACE &&
-      !Ws->_uart_controller->Handle_UartRemove(&remove_msg))
-    WS_DEBUG_PRINTLN("[checkin] ERROR: Failed to remove component to replace");
-  if (!model->CommitAdd(Ws->_uart_controller->Handle_UartAdd(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding I2C DeviceAddOrReplace messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbI2cAdds(pb_istream_t *stream, const pb_field_t *field,
-                             void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_i2c_Add add_msg = ws_i2c_Add_init_zero;
-  Ws->_i2c_controller->SetupAddDecodeCallbacks(&add_msg);
-  if (!pb_decode(stream, ws_i2c_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "i2c");
-  }
-  ws_i2c_Remove remove_msg = ws_i2c_Remove_init_zero;
-  remove_msg.has_descriptor = add_msg.has_descriptor;
-  remove_msg.descriptor = add_msg.descriptor;
-  // I2C Add replaces an existing driver itself. An explicit Remove would also
-  // tear down every device behind a MUX when the MUX itself changes.
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_i2c_tag,
-                          ws_i2c_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (!model->CommitAdd(Ws->_i2c_controller->Handle_Add(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding Telemetry Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbTelemetryAdds(pb_istream_t *stream,
-                                   const pb_field_t *field, void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_telemetry_Add add_msg = ws_telemetry_Add_init_zero;
-  if (!pb_decode(stream, ws_telemetry_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "telemetry");
-  }
-  ws_telemetry_Remove remove_msg = ws_telemetry_Remove_init_zero;
-  remove_msg.type = add_msg.type;
-  // Telemetry Add updates an existing metric itself
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_telemetry_tag,
-                          ws_telemetry_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (!model->CommitAdd(
-          Ws->_telemetry_controller->Handle_TelemetryAdd(&add_msg)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding Display Add messages. Decodes into the
-              _display_add member rather than the stack, the struct is large.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbDisplayAdds(pb_istream_t *stream, const pb_field_t *field,
-                                 void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  memset(&model->_display_add, 0, sizeof(model->_display_add));
-  if (!pb_decode(stream, ws_display_Add_fields, &model->_display_add)) {
-    return model->SkipFailedAdd(stream, &raw, "display");
-  }
-  ws_display_Remove remove_msg = ws_display_Remove_init_zero;
-  strncpy(remove_msg.name, model->_display_add.name,
-          sizeof(remove_msg.name) - 1);
-  // Display Add replaces an existing display of the same name itself
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_display_tag,
-                          ws_display_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  if (!model->CommitAdd(
-          Ws->_display_controller->Handle_Display_Add(&model->_display_add)))
-    model->_adds_failed++;
-  return true;
-}
-
-/*!
-    @brief    Callback for decoding Expander Add messages.
-    @param    stream  Incoming data stream from buffer.
-    @param    field   Protobuf message's tag type.
-    @param    arg     Optional arguments from decoder calling function.
-    @returns  True, a failed add is counted and skipped.
-*/
-bool CheckinModel::cbExpanderAdds(pb_istream_t *stream, const pb_field_t *field,
-                                  void **arg) {
-  CheckinModel *model = (CheckinModel *)*arg;
-  model->_adds_total++;
-  pb_istream_t raw = *stream;
-  ws_expander_Add add_msg = ws_expander_Add_init_zero;
-  // Set up the nested i2c cfg's settings callback before decoding, same as
-  // ExpanderController::Router
-  Ws->_i2c_controller->SetupAddDecodeCallbacks(&add_msg.cfg_i2c);
-  if (!pb_decode(stream, ws_expander_Add_fields, &add_msg)) {
-    return model->SkipFailedAdd(stream, &raw, "expander");
-  }
-  ws_expander_Remove remove_msg = ws_expander_Remove_init_zero;
-  remove_msg.has_cfg_i2c = true;
-  remove_msg.cfg_i2c.has_descriptor = add_msg.cfg_i2c.has_descriptor;
-  remove_msg.cfg_i2c.descriptor = add_msg.cfg_i2c.descriptor;
-  CheckinAction action =
-      model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_expander_tag,
-                          ws_expander_Remove_fields, &remove_msg);
-  if (action == CHECKIN_SKIP)
-    return true;
-  // Expander Add rejects an address already in use, remove it first
-  if (action == CHECKIN_REPLACE) {
-    if (!Ws->_expander_controller->Handle_Remove(&remove_msg))
-      WS_DEBUG_PRINTLN(
-          "[checkin] ERROR: Failed to remove component to replace");
-    // Handle_Remove also deleted its pins: forget pin entries so the pin
-    // adds, applied after expander adds, re-add them.
-    for (size_t i = 0; i < checkin_components.size();) {
-      pb_size_t type = checkin_components[i].type;
-      if (type == ws_signal_BrokerToDevice_digital_tag ||
-          type == ws_signal_BrokerToDevice_analog_tag ||
-          type == ws_signal_BrokerToDevice_pwm_tag)
-        checkin_components.erase(checkin_components.begin() + i);
-      else
-        i++;
-    }
-    // The erase may have moved the expander's own entry
-    model->_pending_idx = findComponent(ws_signal_BrokerToDevice_expander_tag,
-                                        model->_pending.remove);
-  }
-  if (!model->CommitAdd(Ws->_expander_controller->Handle_Add(&add_msg)))
-    model->_adds_failed++;
   return true;
 }
 
@@ -925,7 +479,7 @@ void CheckinModel::ForgetResponseHash() {
 /*!
     @brief  Decides how to apply a component Add from a checkin response by
             comparing it against the components applied from earlier
-            responses. Follow with CommitAdd() unless CHECKIN_SKIP.
+            responses. Follow with CommitAdd() unless ADD_ACTION_SKIP.
     @param  raw
             Copy of the Add's buffer stream, taken before it was decoded.
     @param  type
@@ -934,14 +488,13 @@ void CheckinModel::ForgetResponseHash() {
             nanopb fields of the component's Remove message.
     @param  remove_msg
             Remove message identifying the component, built from the Add.
-    @returns CHECKIN_SKIP if the component is unchanged (or in the
-             RemoveStaleComponents() mark pass), CHECKIN_REPLACE if it exists
-             with a different Add, CHECKIN_ADD otherwise.
+    @returns ADD_ACTION_SKIP if the component is unchanged (or in the
+             RemoveStaleComponents() mark pass), ADD_ACTION_REPLACE if it exists
+             with a different Add, ADD_ACTION_ADD otherwise.
 */
-CheckinAction CheckinModel::ReconcileAdd(const pb_istream_t *raw,
-                                         pb_size_t type,
-                                         const pb_msgdesc_t *remove_fields,
-                                         const void *remove_msg) {
+AddAction CheckinModel::ReconcileAdd(const pb_istream_t *raw, pb_size_t type,
+                                     const pb_msgdesc_t *remove_fields,
+                                     const void *remove_msg) {
   _has_pending = false;
   _pending.type = type;
   _pending.seen = false;
@@ -960,22 +513,22 @@ CheckinAction CheckinModel::ReconcileAdd(const pb_istream_t *raw,
   if (_mark_only) {
     if (_pending_idx >= 0)
       checkin_components[_pending_idx].seen = true;
-    return CHECKIN_SKIP;
+    return ADD_ACTION_SKIP;
   }
   if (!keyed)
-    return CHECKIN_ADD;
+    return ADD_ACTION_ADD;
   _has_pending = true;
 
   if (_pending_idx < 0)
-    return CHECKIN_ADD;
+    return ADD_ACTION_ADD;
   CheckinComponent &existing = checkin_components[_pending_idx];
   if (memcmp(existing.add_sha, _pending.add_sha, CHECKIN_SHA_LEN) == 0) {
     _has_pending = false;
     WS_DEBUG_PRINTLN("[checkin] Component unchanged, skipping");
-    return CHECKIN_SKIP;
+    return ADD_ACTION_SKIP;
   }
   WS_DEBUG_PRINTLN("[checkin] Component changed, replacing");
-  return CHECKIN_REPLACE;
+  return ADD_ACTION_REPLACE;
 }
 
 /*!
@@ -1003,6 +556,26 @@ bool CheckinModel::CommitAdd(bool added) {
     checkin_components.erase(checkin_components.begin() + _pending_idx);
   }
   return added;
+}
+
+/*!
+    @brief  Forgets the digital, analog and PWM pin components, after an
+            expander replaced during a checkin also deleted the pins on it,
+            so the pin adds, applied after expander adds, re-add them.
+*/
+void CheckinModel::ForgetPinComponents() {
+  for (size_t i = 0; i < checkin_components.size();) {
+    pb_size_t type = checkin_components[i].type;
+    if (type == ws_signal_BrokerToDevice_digital_tag ||
+        type == ws_signal_BrokerToDevice_analog_tag ||
+        type == ws_signal_BrokerToDevice_pwm_tag)
+      checkin_components.erase(checkin_components.begin() + i);
+    else
+      i++;
+  }
+  // The erase may have moved the expander's own entry
+  _pending_idx =
+      findComponent(ws_signal_BrokerToDevice_expander_tag, _pending.remove);
 }
 
 /*!
@@ -1145,11 +718,13 @@ void CheckinModel::RemoveStaleComponents(pb_istream_t *stream) {
   for (size_t i = 0; i < checkin_components.size(); i++)
     checkin_components[i].seen = false;
   pb_istream_t mark_stream = *stream;
+  Ws->_components_controller->beginAdds(this);
   memset(&_CheckinB2D, 0, sizeof(_CheckinB2D));
   _CheckinB2D.cb_payload.funcs.decode = &cbSetupResponse;
   _CheckinB2D.cb_payload.arg = this;
   _mark_only = true;
   bool decoded = pb_decode(&mark_stream, ws_checkin_B2D_fields, &_CheckinB2D);
+  Ws->_components_controller->endAdds();
   _mark_only = false;
   // ProcessResponse() reports invalid responses, never remove on one
   if (!decoded || _CheckinB2D.which_payload != ws_checkin_B2D_response_tag ||

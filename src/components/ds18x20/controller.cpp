@@ -130,6 +130,18 @@ bool DS18X20Controller::Handle_Ds18x20Add(ws_ds18x20_Add *msg) {
   // Extract the OneWire pin from the message
   uint8_t pin_name = atoi(msg->onewire_pin + 1);
 
+  // An Add on a pin with an existing sensor replaces it
+  for (size_t i = 0; i < _DS18X20_pins.size(); ++i) {
+    if (_DS18X20_pins[i]->GetOneWirePin() == pin_name) {
+      ws_ds18x20_Remove remove_msg = ws_ds18x20_Remove_init_zero;
+      strncpy(remove_msg.onewire_pin, msg->onewire_pin,
+              sizeof(remove_msg.onewire_pin) - 1);
+      if (!Handle_Ds18x20Remove(&remove_msg))
+        return false;
+      break;
+    }
+  }
+
   DS18X20Hardware *new_dsx_driver = new DS18X20Hardware(pin_name, _num_drivers);
   // Attempt to get the sensor's ID on the OneWire bus to show it's been init'd
   if (!new_dsx_driver->GetSensor()) {
