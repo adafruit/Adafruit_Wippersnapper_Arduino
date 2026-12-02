@@ -783,15 +783,12 @@ bool WipperSnapper_Component_I2C::initI2CDevice(
     _sen5x->configureDriver(msgDeviceInitReq);
     drivers.push_back(_sen5x);
     WS_DEBUG_PRINTLN("SEN5X Initialized Successfully!");
-  } else if ((strcmp("sen6x", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen60", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen63C", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen65", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen66", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen68", msgDeviceInitReq->i2c_device_name) == 0)) {
+  } else if ((strcasecmp("sen6x", msgDeviceInitReq->i2c_device_name) == 0) ||
+             (Sen6xDevice::findModel(msgDeviceInitReq->i2c_device_name) !=
+              nullptr)) {
+    // sen60, sen62, sen63c, sen65, sen66, sen68, sen69c, or sen6x to detect
     _sen6x = new WipperSnapper_I2C_Driver_SEN6X(
-        this->_i2c, i2cAddress,
-        strcmp("sen68", msgDeviceInitReq->i2c_device_name) == 0);
+        this->_i2c, i2cAddress, msgDeviceInitReq->i2c_device_name);
     if (!_sen6x->begin()) {
       WS_DEBUG_PRINTLN("ERROR: Failed to initialize SEN6X!");
       _busStatusResponse =
