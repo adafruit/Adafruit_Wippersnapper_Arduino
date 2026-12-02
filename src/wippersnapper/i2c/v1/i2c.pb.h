@@ -61,7 +61,9 @@ typedef enum _wippersnapper_i2c_v1_SensorType {
     wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_OBJECT_TEMPERATURE_FAHRENHEIT = 32, /* * Temperature of the object a sensor is touching/pointed at, in degrees Fahrenheit, "{value}°F". */
     wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_VOC_INDEX = 33, /* * Values are an index from 1-500 with 100 being normal, "${$v} VOC". */
     wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_NOX_INDEX = 34, /* * Values are an index from 1-500 with 100 being normal, "${$v} NOx". */
-    wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_TVOC = 35 /* * Values are in parts per billion (ppb), "${$v} ppb". */
+    wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_TVOC = 35, /* * Values are in parts per billion (ppb), "${$v} ppb". */
+    wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPB = 36, /* * Gas concentration in ppb, gas set by component (e.g. HCHO), "${$v} ppb". */
+    wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPM = 37 /* * Gas concentration in ppm, gas set by component (e.g. CO), "${$v} ppm". */
 } wippersnapper_i2c_v1_SensorType;
 
 /* *
@@ -294,8 +296,8 @@ extern "C" {
 #define _wippersnapper_i2c_v1_BusResponse_ARRAYSIZE ((wippersnapper_i2c_v1_BusResponse)(wippersnapper_i2c_v1_BusResponse_BUS_RESPONSE_DEVICE_DEINIT_FAIL+1))
 
 #define _wippersnapper_i2c_v1_SensorType_MIN wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_UNSPECIFIED
-#define _wippersnapper_i2c_v1_SensorType_MAX wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_TVOC
-#define _wippersnapper_i2c_v1_SensorType_ARRAYSIZE ((wippersnapper_i2c_v1_SensorType)(wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_TVOC+1))
+#define _wippersnapper_i2c_v1_SensorType_MAX wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPM
+#define _wippersnapper_i2c_v1_SensorType_ARRAYSIZE ((wippersnapper_i2c_v1_SensorType)(wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPM+1))
 
 #define _wippersnapper_i2c_v1_LEDBackpackAlignment_MIN wippersnapper_i2c_v1_LEDBackpackAlignment_LED_BACKPACK_ALIGNMENT_UNSPECIFIED
 #define _wippersnapper_i2c_v1_LEDBackpackAlignment_MAX wippersnapper_i2c_v1_LEDBackpackAlignment_LED_BACKPACK_ALIGNMENT_RIGHT
