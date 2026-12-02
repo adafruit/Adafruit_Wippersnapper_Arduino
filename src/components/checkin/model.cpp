@@ -26,6 +26,19 @@
 static uint8_t last_sha_checkin_response[CHECKIN_SHA_LEN];
 // Components applied from checkin responses, same RAM lifetime as above
 static std::vector<CheckinComponent> checkin_components;
+// Bit per BrokerToDevice payload tag changed by a standalone message since
+// the last applied checkin, same RAM lifetime as above
+static uint64_t standalone_changes = 0;
+
+/*!
+    @brief  Returns the standalone_changes bit of a BrokerToDevice payload tag.
+    @param  type
+            BrokerToDevice payload tag.
+    @returns The tag's bit, 0 if out of range.
+*/
+static uint64_t typeBit(pb_size_t type) {
+  return type < 64 ? (uint64_t)1 << type : 0;
+}
 
 /*!
     @brief  Computes the SHA-256 of a buffer.
@@ -197,6 +210,8 @@ bool CheckinModel::ProcessResponse(pb_istream_t *stream) {
             This pass decodes into a scratch struct, so the response from
             ProcessResponse() is left untouched for the getters and
             configureSleep(), even if this decode fails part way through.
+            Expanders are added in a first pass of their own, the digital,
+            analog and PWM pins on them decode before them on the wire.
     @param  stream
             Copy of the incoming data stream, positioned at the response.
     @returns True if the response was decoded, False otherwise.
@@ -205,6 +220,25 @@ bool CheckinModel::ProcessComponentAdds(pb_istream_t *stream) {
   _adds_total = 0;
   _adds_failed = 0;
 
+  pb_istream_t expanders_stream = *stream;
+  bool decoded = decodeAddsPass(&expanders_stream, CHECKIN_ADDS_EXPANDERS) &&
+                 decodeAddsPass(stream, CHECKIN_ADDS_OTHERS);
+  _adds_pass = CHECKIN_ADDS_ALL;
+  return decoded;
+}
+
+/*!
+    @brief  Decodes the checkin response once, applying the component adds
+            selected by pass.
+    @param  stream
+            Copy of the incoming data stream, positioned at the response.
+            Consumed.
+    @param  pass
+            Which component adds to apply.
+    @returns True if the response was decoded, False otherwise.
+*/
+bool CheckinModel::decodeAddsPass(pb_istream_t *stream, CheckinAddsPass pass) {
+  _adds_pass = pass;
   ws_checkin_B2D adds_pass = ws_checkin_B2D_init_zero;
 
   // Set up the pre-decode callback (cb_payload) which will be called BEFORE
@@ -325,7 +359,15 @@ bool CheckinModel::cbSetupResponse(pb_istream_t *stream,
   ws_checkin_Response *response = (ws_checkin_Response *)field->pData;
   CheckinModel *model = (CheckinModel *)*arg;
 
-  // Set up callbacks for ALL component types
+  // Expanders first: the pins on them need them to exist
+  if (model->_adds_pass != CHECKIN_ADDS_OTHERS) {
+    response->component_adds.expander_adds.funcs.decode = &cbExpanderAdds;
+    response->component_adds.expander_adds.arg = model;
+  }
+  if (model->_adds_pass == CHECKIN_ADDS_EXPANDERS)
+    return true;
+
+  // Set up callbacks for the other component types
   response->component_adds.digital_adds.funcs.decode = &cbDigitalAdds;
   response->component_adds.digital_adds.arg = model;
 
@@ -355,9 +397,6 @@ bool CheckinModel::cbSetupResponse(pb_istream_t *stream,
 
   response->component_adds.display_adds.funcs.decode = &cbDisplayAdds;
   response->component_adds.display_adds.arg = model;
-
-  response->component_adds.expander_adds.funcs.decode = &cbExpanderAdds;
-  response->component_adds.expander_adds.arg = model;
 
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
   // sleep_config.ext0s is a callback field, decode it into the sleep model
@@ -712,9 +751,25 @@ bool CheckinModel::cbExpanderAdds(pb_istream_t *stream, const pb_field_t *field,
   if (action == CHECKIN_SKIP)
     return true;
   // Expander Add rejects an address already in use, remove it first
-  if (action == CHECKIN_REPLACE &&
-      !Ws->_expander_controller->Handle_Remove(&remove_msg))
-    WS_DEBUG_PRINTLN("[checkin] ERROR: Failed to remove component to replace");
+  if (action == CHECKIN_REPLACE) {
+    if (!Ws->_expander_controller->Handle_Remove(&remove_msg))
+      WS_DEBUG_PRINTLN(
+          "[checkin] ERROR: Failed to remove component to replace");
+    // Handle_Remove also deleted its pins: forget pin entries so the pin
+    // adds, applied after expander adds, re-add them.
+    for (size_t i = 0; i < checkin_components.size();) {
+      pb_size_t type = checkin_components[i].type;
+      if (type == ws_signal_BrokerToDevice_digital_tag ||
+          type == ws_signal_BrokerToDevice_analog_tag ||
+          type == ws_signal_BrokerToDevice_pwm_tag)
+        checkin_components.erase(checkin_components.begin() + i);
+      else
+        i++;
+    }
+    // The erase may have moved the expander's own entry
+    model->_pending_idx = findComponent(ws_signal_BrokerToDevice_expander_tag,
+                                        model->_pending.remove);
+  }
   if (!model->CommitAdd(Ws->_expander_controller->Handle_Add(&add_msg)))
     model->_adds_failed++;
   return true;
@@ -957,6 +1012,110 @@ bool CheckinModel::CommitAdd(bool added) {
 void CheckinModel::ForgetComponents() { checkin_components.clear(); }
 
 /*!
+    @brief  Notes that a standalone message, outside a checkin, added,
+            removed or modified a component of this type. The saved checkin
+            response and its component list no longer match what is
+            applied, so the next light sleep wake checkin is not skipped and
+            rebuilds this type.
+    @param  type
+            BrokerToDevice payload tag of the message.
+*/
+void CheckinModel::NoteStandaloneChange(pb_size_t type) {
+  standalone_changes |= typeBit(type);
+}
+
+/*!
+    @brief  Returns the types noted by NoteStandaloneChange() and clears
+            them. Messages handled after this, even during this checkin, are
+            noted for the next one.
+    @returns Bit per BrokerToDevice payload tag changed.
+*/
+uint64_t CheckinModel::TakeStandaloneChanges() {
+  uint64_t changes = standalone_changes;
+  standalone_changes = 0;
+  return changes;
+}
+
+/*!
+    @brief  Removes every component of the types a standalone message
+            changed, and forgets them, so this response re-adds them all.
+            Their applied state is unknown: a standalone Add is not in the
+            component list, and a standalone Remove leaves its entry behind.
+            Call before RemoveStaleComponents().
+    @param  changes
+            Types from TakeStandaloneChanges().
+*/
+void CheckinModel::RebuildChangedTypes(uint64_t changes) {
+  // Digital, analog and PWM pins can sit on an expander, rebuild with it
+  if (changes & typeBit(ws_signal_BrokerToDevice_expander_tag))
+    changes |= typeBit(ws_signal_BrokerToDevice_digital_tag) |
+               typeBit(ws_signal_BrokerToDevice_analog_tag) |
+               typeBit(ws_signal_BrokerToDevice_pwm_tag);
+  // Pins before the expanders they sit on, I2C drivers last
+  static const pb_size_t order[] = {ws_signal_BrokerToDevice_digital_tag,
+                                    ws_signal_BrokerToDevice_analog_tag,
+                                    ws_signal_BrokerToDevice_pwm_tag,
+                                    ws_signal_BrokerToDevice_servo_tag,
+                                    ws_signal_BrokerToDevice_pixels_tag,
+                                    ws_signal_BrokerToDevice_ds18x20_tag,
+                                    ws_signal_BrokerToDevice_uart_tag,
+                                    ws_signal_BrokerToDevice_telemetry_tag,
+                                    ws_signal_BrokerToDevice_display_tag,
+                                    ws_signal_BrokerToDevice_expander_tag,
+                                    ws_signal_BrokerToDevice_i2c_tag};
+  for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
+    pb_size_t type = order[i];
+    if (!(changes & typeBit(type)))
+      continue;
+    WS_DEBUG_PRINT("[checkin] Changed outside checkin, rebuilding type ");
+    WS_DEBUG_PRINTLNVAR(type);
+    switch (type) {
+    case ws_signal_BrokerToDevice_digital_tag:
+      Ws->digital_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_analog_tag:
+      Ws->analog_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_pwm_tag:
+      Ws->_pwm_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_servo_tag:
+      Ws->_servo_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_pixels_tag:
+      Ws->_pixels_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_ds18x20_tag:
+      Ws->_ds18x20_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_uart_tag:
+      Ws->_uart_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_telemetry_tag:
+      Ws->_telemetry_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_display_tag:
+      Ws->_display_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_expander_tag:
+      Ws->_expander_controller->RemoveAll();
+      break;
+    case ws_signal_BrokerToDevice_i2c_tag:
+      Ws->_i2c_controller->RemoveAll();
+      break;
+    default:
+      break;
+    }
+    for (size_t j = 0; j < checkin_components.size();) {
+      if (checkin_components[j].type == type)
+        checkin_components.erase(checkin_components.begin() + j);
+      else
+        j++;
+    }
+  }
+}
+
+/*!
     @brief  Marks this checkin as one made after a light sleep wake, the only
             case where a response is reconciled against earlier ones.
     @param  wake
@@ -998,12 +1157,12 @@ void CheckinModel::RemoveStaleComponents(pb_istream_t *stream) {
           ws_checkin_Response_Response_R_OK)
     return;
 
-  for (size_t i = 0; i < checkin_components.size();) {
+  // Newest first: pins are recorded after the expander they sit on, as
+  // expander adds apply first, so a pin is removed while its expander exists
+  for (size_t i = checkin_components.size(); i-- > 0;) {
     CheckinComponent &c = checkin_components[i];
-    if (c.seen) {
-      i++;
+    if (c.seen)
       continue;
-    }
     WS_DEBUG_PRINTLN("[checkin] Removing component no longer in checkin");
     switch (c.type) {
     case ws_signal_BrokerToDevice_digital_tag: {
