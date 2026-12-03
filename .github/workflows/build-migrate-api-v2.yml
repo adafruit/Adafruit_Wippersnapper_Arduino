@@ -61,9 +61,7 @@ on:
         default: ""
 
 env:
-  # TEMPORARY: adafruit/ci-arduino#255 (Feather ESP32-C6 -> huge_app); revert
-  # to ci-wippersnapper once it merges.
-  CI_ARDUINO_REF: ci-wippersnapper-c6-huge-app
+  CI_ARDUINO_REF: ci-wippersnapper
 
 jobs:
   nanopb-warm:
