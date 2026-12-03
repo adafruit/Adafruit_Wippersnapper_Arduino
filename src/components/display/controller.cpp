@@ -50,9 +50,12 @@ bool DisplayController::Router(pb_istream_t *stream) {
     // removing anything if there is no Add to replace it with.
     auto &m = b2d.payload.modify;
     if (!m.has_add) {
-      Ws->error_handler->publishComponentError(
-          m.has_remove ? m.remove.name : "",
-          "Modify requires an Add, nothing was removed");
+      const char *err = "Modify requires an Add, nothing was removed";
+      if (m.has_remove && m.remove.has_descriptor) {
+        PublishDisplayComponentError(m.remove.descriptor, err);
+      } else {
+        Ws->error_handler->publishComponentError("", err);
+      }
       return false;
     }
     if (m.has_remove) {
@@ -126,9 +129,7 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
 
   // If a display on the same interface exists, remove it first to allow
   // replacement. Identical components on other pins/addresses stay.
-  if (removeExistingDisplay(msg->name, msg->has_interface_type
-                                           ? &msg->interface_type
-                                           : nullptr)) {
+  if (msg->has_interface_type && removeExistingDisplay(&msg->interface_type)) {
     WS_DEBUG_PRINT("[display] Replaced existing display on the same "
                    "interface as '");
     WS_DEBUG_PRINTVAR(msg->name);
@@ -160,10 +161,11 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
   _displays[_num_displays] = hw;
   _num_displays++;
 
-  // Handle optional initial write
+  // Handle optional initial write. It targets the display being added, so
+  // it goes straight to that display rather than through a descriptor lookup.
   if (msg->has_write) {
     WS_DEBUG_PRINTLN("[display] Processing initial write...");
-    Handle_Display_Write(&msg->write);
+    hw->write(&msg->write);
   }
 
   WS_DEBUG_PRINT("[display] Display added successfully: ");
@@ -208,17 +210,14 @@ void DisplayController::PublishDisplayComponentError(
 
 /*!
     @brief  Removes an existing display, identified by its interface
-            descriptor (or by component name when no descriptor is given).
-            Adding a display on an occupied interface replaces the old one
-            instead of creating a conflict.
-    @param  name  The component name, used only when desc is null.
-    @param  desc  The interface descriptor of the display, or nullptr.
+            descriptor. Adding a display on an occupied interface replaces
+            the old one instead of creating a conflict.
+    @param  desc  The interface descriptor of the display.
     @return True if a display was removed, False if none matched.
 */
 bool DisplayController::removeExistingDisplay(
-    const char *name, const ws_display_InterfaceDescriptor *desc) {
-  int8_t existingIdx =
-      desc ? findDisplayIndexByDescriptor(desc) : findDisplayIndexByName(name);
+    const ws_display_InterfaceDescriptor *desc) {
+  int8_t existingIdx = findDisplayIndexByDescriptor(desc);
   if (existingIdx >= 0) {
     WS_DEBUG_PRINTLN("[display] Replacing existing display");
     delete _displays[existingIdx];
@@ -239,19 +238,18 @@ bool DisplayController::removeExistingDisplay(
     @return True if successful, False otherwise.
 */
 bool DisplayController::Handle_Display_Remove(ws_display_Remove *msg) {
-  WS_DEBUG_PRINT("[display] Removing display: ");
-  WS_DEBUG_PRINTLNVAR(msg->name);
-  bool did_remove = removeExistingDisplay(
-      msg->name, msg->has_descriptor ? &msg->descriptor : nullptr);
+  if (!msg || !msg->has_descriptor) {
+    WS_DEBUG_PRINTLN("[display] ERROR: Remove request has no descriptor!");
+    Ws->error_handler->publishComponentError(
+        "", "Display remove request has no interface descriptor");
+    return false;
+  }
+  WS_DEBUG_PRINTLN("[display] Removing display");
+  bool did_remove = removeExistingDisplay(&msg->descriptor);
   if (!did_remove) {
-    const char *error_msg = "Display not found for remove request";
     WS_DEBUG_PRINTLN("[display] WARNING: Display not found");
-    if (msg->has_descriptor) {
-      PublishDisplayComponentError(msg->descriptor, error_msg);
-    } else {
-      WS_DEBUG_PRINTLN("[display] WARNING: No descriptor in remove message to "
-                       "publish error against");
-    }
+    PublishDisplayComponentError(msg->descriptor,
+                                 "Display not found for remove request");
   }
   return did_remove;
 }
@@ -262,31 +260,23 @@ bool DisplayController::Handle_Display_Remove(ws_display_Remove *msg) {
     @return True if successful, False otherwise.
 */
 bool DisplayController::Handle_Display_Write(ws_display_Write *msg) {
-  if (!msg || !msg->name) {
-    WS_DEBUG_PRINTLN("[display] ERROR: Invalid display write request!");
+  if (!msg || !msg->has_descriptor) {
+    WS_DEBUG_PRINTLN("[display] ERROR: Write request has no descriptor!");
+    Ws->error_handler->publishComponentError(
+        "", "Display write request has no interface descriptor");
+    return false;
+  }
+
+  int8_t idx = findDisplayIndexByDescriptor(&msg->descriptor);
+  if (idx < 0) {
+    WS_DEBUG_PRINTLN("[display] ERROR: Display not found for write request!");
+    PublishDisplayComponentError(msg->descriptor,
+                                 "Display not found for write request");
     return false;
   }
 
   WS_DEBUG_PRINT("[display] Writing to display: ");
-  WS_DEBUG_PRINTLNVAR(msg->name);
-
-  int8_t idx = msg->has_descriptor
-                   ? findDisplayIndexByDescriptor(&msg->descriptor)
-                   : findDisplayIndexByName(msg->name);
-  if (idx < 0) {
-    WS_DEBUG_PRINT("[display] ERROR: Display (");
-    WS_DEBUG_PRINTVAR(msg->name);
-    WS_DEBUG_PRINTLN(") not found!");
-    if (msg->has_descriptor) {
-      PublishDisplayComponentError(msg->descriptor,
-                                   "Display not found for write request");
-    } else {
-      WS_DEBUG_PRINTLN("[display] WARNING: No descriptor in write message to "
-                       "publish error against");
-    }
-    return false;
-  }
-
+  WS_DEBUG_PRINTLNVAR(_displays[idx]->getName());
   return _displays[idx]->write(msg);
 }
 
@@ -327,25 +317,6 @@ int8_t DisplayController::findDisplayIndexByDescriptor(
   for (uint8_t i = 0; i < _num_displays; i++) {
     if (_displays[i] &&
         sameDisplayDescriptor(_displays[i]->getInterface(), desc)) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-/*!
-    @brief  Finds a display by component name. Fallback for messages that
-            carry no interface descriptor.
-    @param  name  The display name to search for.
-    @return Index of the display, or -1 if not found.
-*/
-int8_t DisplayController::findDisplayIndexByName(const char *name) {
-  if (!name) {
-    WS_DEBUG_PRINTLN("[display] ERROR: Null display name provided for search");
-    return -1;
-  }
-  for (uint8_t i = 0; i < _num_displays; i++) {
-    if (_displays[i] && strcmp(_displays[i]->getName(), name) == 0) {
       return i;
     }
   }

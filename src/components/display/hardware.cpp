@@ -199,33 +199,15 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
     return false;
   }
 
+  // Backlight pin from the board (ws_boards.h or the BSP variant); the
+  // display Add does not carry one.
 #if defined(TFT_BACKLITE)
   _drvDisp->setBacklightPin(TFT_BACKLITE);
 #elif defined(TFT_BACKLIGHT)
   _drvDisp->setBacklightPin(TFT_BACKLIGHT);
+#elif defined(TFT_BACKLIGHT_INVERTED)
+  _drvDisp->setBacklightPin(TFT_BACKLIGHT_INVERTED, true);
 #endif
-
-  // Backlight pin from the display Add proto (shared BacklightConfig).
-  // Overrides any board-level TFT_BACKLITE/TFT_BACKLIGHT define when present,
-  // so boards without a hardcoded backlight define (e.g. LilyGO T-Dongle C5)
-  // still work.
-  if (msg->has_backlight) {
-    int16_t bl_pin = -1;
-    bool bl_active_low = false;
-    if (msg->backlight.which_backlight_add ==
-        ws_display_BacklightConfig_backlight_digital_tag) {
-      bl_pin = parsePin(msg->backlight.backlight_add.backlight_digital.pin);
-      // Active-low backlight (e.g. LilyGO T-Dongle C5 drives LCD_BL LOW = on)
-      bl_active_low =
-          msg->backlight.backlight_add.backlight_digital.is_inverted;
-    } else if (msg->backlight.which_backlight_add ==
-               ws_display_BacklightConfig_backlight_pwm_tag) {
-      bl_pin = parsePin(msg->backlight.backlight_add.backlight_pwm.pin);
-    }
-    if (bl_pin >= 0) {
-      _drvDisp->setBacklightPin(bl_pin, bl_active_low);
-    }
-  }
 
   _drvDisp->setWidth(config->width);
   _drvDisp->setHeight(config->height);
@@ -704,58 +686,46 @@ bool DisplayHardware::beginI8080(ws_display_Add *msg) {
     return false;
   }
 
-  // Backlight comes from the Add's shared BacklightConfig (digital or pwm
-  // pin). TODO: route it through the digital/pwm controllers so it stays
-  // runtime-controllable; for now the driver drives the pin directly.
-  if (msg->has_backlight) {
-    int16_t bl = -1;
-    bool bl_active_low = false;
-    if (msg->backlight.which_backlight_add ==
-        ws_display_BacklightConfig_backlight_digital_tag) {
-      bl = parsePin(msg->backlight.backlight_add.backlight_digital.pin);
-      bl_active_low =
-          msg->backlight.backlight_add.backlight_digital.is_inverted;
-    } else if (msg->backlight.which_backlight_add ==
-               ws_display_BacklightConfig_backlight_pwm_tag) {
-      bl = parsePin(msg->backlight.backlight_add.backlight_pwm.pin);
-    }
-    if (bl >= 0)
-      _drvDisp->setBacklightPin(bl, bl_active_low);
-  }
-  // Optional prerequisite digital output — a panel power-enable rail —
-  // carried as a full ws.digital.Add so it composes like any other pin
-  // (direction/inversion/initial write).
+  // On-board panel backlight and power-enable rail come from the board
+  // (ws_boards.h), not the display Add. TODO: route the backlight through the
+  // digital/pwm controllers so it stays runtime-controllable; for now the
+  // driver drives the pin directly.
+#if defined(TFT_BACKLIGHT)
+  _drvDisp->setBacklightPin(TFT_BACKLIGHT);
+#elif defined(TFT_BACKLIGHT_INVERTED)
+  _drvDisp->setBacklightPin(TFT_BACKLIGHT_INVERTED, true);
+#endif
+#if defined(TFT_POWER)
+  // Panel power-enable rail (active-high), driven before display init.
   //
   // Ownership rules: if the pin is already registered with the digital
   // controller (added by the user as a component), the display must not
   // claim, drive, or release it — pass through only when it is already an
-  // OUTPUT driving the panel's enable level, else fail the Add. Otherwise
-  // the DISPLAY owns the rail: the driver drives it to the enable level
-  // before init and releases it in its destructor (display Remove/replace).
-  if (msg->has_power) {
-    int16_t power = parsePin(msg->power.pin);
-    if (power >= 0) {
-      bool enable_level = !msg->power.is_inverted;
-      ws_digital_Direction dir;
-      bool value;
-      if (Ws->digital_controller->QueryPinState((uint8_t)power, &dir, &value)) {
-        if (dir == ws_digital_Direction_D_OUTPUT && value == enable_level) {
-          WS_DEBUG_PRINTLN("[display] Power-enable pin already driven by "
-                           "digital at the enable level - passing through "
-                           "(display does not take ownership)");
-        } else {
-          publishAndLogError(
-              F("[display] ERROR: Power-enable pin unavailable - already in "
-                "use with an incompatible direction or level!"));
-          delete _drvDisp;
-          _drvDisp = nullptr;
-          return false;
-        }
+  // OUTPUT driving the enable level, else fail the Add. Otherwise the DISPLAY
+  // owns the rail: the driver drives it to the enable level before init and
+  // releases it in its destructor (display Remove/replace).
+  {
+    ws_digital_Direction dir;
+    bool value;
+    if (Ws->digital_controller->QueryPinState((uint8_t)TFT_POWER, &dir,
+                                              &value)) {
+      if (dir == ws_digital_Direction_D_OUTPUT && value) {
+        WS_DEBUG_PRINTLN("[display] Power-enable pin already driven by "
+                         "digital at the enable level - passing through "
+                         "(display does not take ownership)");
       } else {
-        drv->setPowerPin(power, enable_level);
+        publishAndLogError(
+            F("[display] ERROR: Power-enable pin unavailable - already in "
+              "use with an incompatible direction or level!"));
+        delete _drvDisp;
+        _drvDisp = nullptr;
+        return false;
       }
+    } else {
+      drv->setPowerPin(TFT_POWER, true);
     }
   }
+#endif
 
   _drvDisp->setWidth(config->width);
   _drvDisp->setHeight(config->height);
@@ -946,14 +916,14 @@ bool DisplayHardware::write(ws_display_Write *msg) {
     publishAndLogError(F("[display] ERROR: No display driver initialized!"));
     return false;
   }
-  if (!msg || !msg->message) {
-    publishAndLogError(F("[display] ERROR: Invalid write message!"));
+  if (!msg || msg->which_content != ws_display_Write_message_tag) {
+    publishAndLogError(F("[display] ERROR: Unsupported write content!"));
     return false;
   }
 
   WS_DEBUG_PRINT("[display] Writing message: ");
-  WS_DEBUG_PRINTLNVAR(msg->message);
-  _drvDisp->writeMessage(msg->message);
+  WS_DEBUG_PRINTLNVAR(msg->content.message);
+  _drvDisp->writeMessage(msg->content.message);
   return true;
 }
 

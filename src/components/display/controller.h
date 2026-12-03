@@ -43,11 +43,9 @@ private:
   DisplayHardware *_displays[MAX_DISPLAYS] = {nullptr};
   uint8_t _num_displays;
   unsigned long _last_bar_update; ///< Timestamp of last status bar update
-  bool removeExistingDisplay(const char *name,
-                             const ws_display_InterfaceDescriptor *desc);
+  bool removeExistingDisplay(const ws_display_InterfaceDescriptor *desc);
   int8_t
   findDisplayIndexByDescriptor(const ws_display_InterfaceDescriptor *desc);
-  int8_t findDisplayIndexByName(const char *name);
 };
 extern wippersnapper *Ws; ///< Global V2 instance
 #endif                    // WS_DISPLAY_CONTROLLER_H

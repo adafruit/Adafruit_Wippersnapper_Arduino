@@ -144,7 +144,9 @@ public:
       @returns  True if the message was written successfully, False otherwise.
   */
   bool WriteMessageCharLCD(ws_display_Write *write_msg) {
-    WriteMessage(write_msg->message);
+    if (write_msg->which_content != ws_display_Write_message_tag)
+      return false;
+    WriteMessage(write_msg->content.message);
     return true;
   }
 

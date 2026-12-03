@@ -328,11 +328,11 @@
 #define USE_TINYUSB
 #define USE_PSRAM     ///< Board has PSRAM, use it for dynamic memory allocation
 #define BOOT_BUTTON 0 ///< BUTTON_1 (GPIO0) is the boot button
-// The on-board ST7789 (170x320, 8-bit i8080 parallel) is fully described by
-// the ws.display.Add protobuf: data/cs/dc/rst/write/read via
-// I8080PinDescriptor, backlight via Add.backlight (BacklightConfig), and the
-// panel power-enable rail via Add.power (a prerequisite ws.digital.Add) —
-// no board-hardcoded display pins here.
+// The on-board ST7789 (170x320, 8-bit i8080 parallel) data/cs/dc/rst/write/
+// read pins come from the ws.display.Add I8080PinDescriptor. The display Add
+// carries no backlight or power pins, so those come from the BSP variant.
+#define TFT_BACKLIGHT LCD_BL   ///< Panel backlight (GPIO38), active-high
+#define TFT_POWER LCD_POWER_ON ///< Panel power-enable rail (GPIO15)
 #elif defined(WS_LILYGO_T_DONGLE_C5)
 #define BOARD_ID "lilygo-t-dongle-c5" ///< Board ID
 #define USE_LITTLEFS                  ///< Use LittleFS for provisioning
@@ -342,6 +342,9 @@
 #define STATUS_DOTSTAR_NUM 1          ///< Number of DotStar LEDs
 #define STATUS_DOTSTAR_COLOR_ORDER DOTSTAR_BGR ///< DotStar Color Order
 #define BOOT_BUTTON 28                         ///< Normalized boot button pin
+/// On-board ST7735 backlight (GPIO0). The display Add carries no backlight
+/// pin. Active-low: driven LOW = on.
+#define TFT_BACKLIGHT_INVERTED 0
 #ifdef BOARD_HAS_PSRAM
 #define USE_PSRAM ///< Board has PSRAM, use it for dynamic memory allocation
 #endif
