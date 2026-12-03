@@ -19,7 +19,9 @@ Step kinds (all optional ``settle_s`` seconds held after the stage):
                       rotation, text_size, status_bar. (interface=i8080 uses the
                       controller's ``display_add_i8080`` builder; otherwise pass
                       an explicit ``kind`` or ``payload_hex``.)
-  - ``display_write`` Write text to a named display. Fields: name, message.
+  - ``display_write`` Write text to a display added earlier in the sequence.
+                      Fields: name (of that display_add step), message. The
+                      Write targets it by interface descriptor (i8080: cs pin).
   - ``component_add`` / ``inject``  Generic ``ws.signal.BrokerToDevice`` inject —
                       give a controller builder ``kind`` + ``params`` (e.g. an
                       I2C sensor add, once a builder exists) OR raw ``payload_hex``.
@@ -62,10 +64,22 @@ def _lenfield(field: int, payload: bytes) -> bytes:
     return _varint((field << 3) | 2) + _varint(len(payload)) + payload
 
 
-def display_write_signal(name: str, message: str) -> bytes:
+def _display_descriptor(add_step: dict) -> bytes:
+    """ws.display.InterfaceDescriptor for a display_add step. Firmware matches
+    displays by descriptor; for i8080 only the cs pin is compared."""
+    interface = add_step.get("interface", "i8080")
+    if interface != "i8080":
+        raise ValueError(
+            f"display_write to interface={interface!r} has no built-in "
+            "descriptor builder; supply 'payload_hex'")
+    # InterfaceDescriptor{i8080=4} -> I8080PinDescriptor{pin_cs=9}
+    return _lenfield(4, _lenfield(9, add_step["cs"].encode()))
+
+
+def display_write_signal(descriptor: bytes, message: str) -> bytes:
     """ws.signal.BrokerToDevice(display=36) -> ws.display.B2D(write=3)
-    -> ws.display.Write{name=1, message=3}."""
-    write = _lenfield(1, name.encode()) + _lenfield(3, message.encode())
+    -> ws.display.Write{descriptor=1, content.message=2}."""
+    write = _lenfield(1, descriptor) + _lenfield(2, message.encode())
     return _lenfield(36, _lenfield(3, write))
 
 
@@ -124,10 +138,12 @@ def build_stages(spec: dict, uid: str, camera_url: str, captures: list[str]) -> 
          "proto": "auto", "soft": True},
     ]
 
+    displays: dict[str, dict] = {}  # display_add steps by name, for writes
     for i, step in enumerate(spec.get("sequence", [])):
         kind = step.get("step")
         if kind == "display_add":
             stages.append(_display_add_stage(step, uid))
+            displays[step.get("name", "")] = step
         elif kind == "display_write":
             # {timestamp} in the message becomes the job-build UTC time — a
             # freshness stamp proving the capture shows THIS run's write, not
@@ -135,10 +151,18 @@ def build_stages(spec: dict, uid: str, camera_url: str, captures: list[str]) -> 
             message = step["message"].replace(
                 "{timestamp}",
                 datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
+            if "payload_hex" in step:
+                payload_hex = step["payload_hex"]
+            else:
+                if step["name"] not in displays:
+                    raise ValueError(
+                        f"display_write name={step['name']!r} matches no "
+                        "earlier display_add step")
+                payload_hex = display_write_signal(
+                    _display_descriptor(displays[step["name"]]), message).hex()
             stages.append({"type": "inject_protobuf", "uid": uid,
                            "settle_s": step.get("settle_s", 5),
-                           "payload_hex": display_write_signal(
-                               step["name"], message).hex()})
+                           "payload_hex": payload_hex})
         elif kind in ("inject", "component_add"):
             stage = {"type": "inject_protobuf", "uid": uid,
                      "settle_s": step.get("settle_s", 5)}
