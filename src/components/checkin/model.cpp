@@ -695,9 +695,14 @@ bool CheckinModel::cbDisplayAdds(pb_istream_t *stream, const pb_field_t *field,
     return model->SkipFailedAdd(stream, &raw, "display");
   }
   // Displays are identified by their interface descriptor, not their name.
+  // Key on the identity fields only, the same ones the display controller
+  // matches on, so an Add that changes only DC/reset/etc. replaces in place.
   ws_display_Remove remove_msg = ws_display_Remove_init_zero;
   remove_msg.has_descriptor = model->_display_add.has_interface_type;
-  remove_msg.descriptor = model->_display_add.interface_type;
+  if (remove_msg.has_descriptor) {
+    remove_msg.descriptor = DisplayController::identityDescriptor(
+        model->_display_add.interface_type);
+  }
   // Display Add replaces an existing display on the same interface itself
   CheckinAction action =
       model->ReconcileAdd(&raw, ws_signal_BrokerToDevice_display_tag,

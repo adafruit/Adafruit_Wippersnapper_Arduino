@@ -111,6 +111,40 @@ static bool sameDisplayDescriptor(const ws_display_InterfaceDescriptor *a,
 }
 
 /*!
+    @brief  Copies only the fields of an interface descriptor that identify
+            a display (the ones sameDisplayDescriptor compares): SPI bus +
+            CS, I2C address + bus pins + mux, i8080 CS, DSI bus. Check-in
+            keys a display on this, so a re-sent Add that only changes DC,
+            reset or other non-identity pins still maps to the same display.
+    @param  desc  The full interface descriptor from a display Add.
+    @return The identity-only descriptor.
+*/
+ws_display_InterfaceDescriptor DisplayController::identityDescriptor(
+    const ws_display_InterfaceDescriptor &desc) {
+  ws_display_InterfaceDescriptor id = ws_display_InterfaceDescriptor_init_zero;
+  id.which_descriptor = desc.which_descriptor;
+  switch (desc.which_descriptor) {
+  case ws_display_InterfaceDescriptor_spi_tag:
+    id.descriptor.spi.has_spi = true;
+    id.descriptor.spi.spi.bus = desc.descriptor.spi.spi.bus;
+    strcpy(id.descriptor.spi.spi.pin_cs, desc.descriptor.spi.spi.pin_cs);
+    break;
+  case ws_display_InterfaceDescriptor_i2c_tag:
+    id.descriptor.i2c = desc.descriptor.i2c;
+    break;
+  case ws_display_InterfaceDescriptor_i8080_tag:
+    strcpy(id.descriptor.i8080.pin_cs, desc.descriptor.i8080.pin_cs);
+    break;
+  case ws_display_InterfaceDescriptor_dsi_tag:
+    id.descriptor.dsi.bus = desc.descriptor.dsi.bus;
+    break;
+  default: // RGB666 is unique per board: the interface type alone
+    break;
+  }
+  return id;
+}
+
+/*!
     @brief  Handles a request to add or replace a display.
     @param  msg  The Display Add message.
     @return True if successful, False otherwise.
