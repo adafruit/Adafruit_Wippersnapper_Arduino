@@ -15,6 +15,12 @@
 #include "controller.h"
 #include "../expander/controller.h"
 
+#ifdef ARDUINO_ARCH_ESP32
+static constexpr int32_t PWM_MAX_RESOLUTION_BITS =
+    20; ///< Deepest ESP32 LEDC timer, in bits (S2/S3/Cx stop at 14, and their
+        ///< ledcAttach() rejects more)
+#endif
+
 /*!
     @brief  Ctor for PWMController.
 */
@@ -106,6 +112,21 @@ bool PWMController::Router(pb_istream_t *stream) {
     @return True if the message was handled successfully, false otherwise.
 */
 bool PWMController::Handle_PWM_Add(ws_pwm_Add *msg) {
+  if (msg->frequency <= 0) {
+    Ws->error_handler->publishComponentError(msg->pin, "Invalid PWM frequency");
+    return false;
+  }
+#ifdef ARDUINO_ARCH_ESP32
+  // Only ESP32 LEDC uses Add.resolution (the timer's bit depth); other cores
+  // run at their own analogWrite() resolution and ignore it, so a zero there
+  // mustn't fail the Add
+  if (msg->resolution <= 0 || msg->resolution > PWM_MAX_RESOLUTION_BITS) {
+    Ws->error_handler->publishComponentError(msg->pin,
+                                             "Invalid PWM resolution");
+    return false;
+  }
+#endif
+
   uint8_t pin = 0;
   ExpanderHardware *expander_drv = nullptr;
   if (!Ws->_expander_controller->ResolvePinName(msg->pin, pin, &expander_drv)) {
@@ -120,8 +141,9 @@ bool PWMController::Handle_PWM_Add(ws_pwm_Add *msg) {
   }
 
   PWMHardware *new_pin = new PWMHardware();
-  bool did_attach = new_pin->attach(pin, (uint32_t)msg->frequency,
-                                    (uint32_t)msg->resolution, expander_drv);
+  bool did_attach =
+      new_pin->attach(pin, (uint32_t)msg->frequency, (uint32_t)msg->resolution,
+                      msg->is_inverted, expander_drv);
   if (!did_attach) {
     Ws->error_handler->publishComponentError(msg->pin, "Failed to attach pin");
     delete new_pin;
