@@ -120,8 +120,9 @@ bool PWMController::Handle_PWM_Add(ws_pwm_Add *msg) {
   }
 
   PWMHardware *new_pin = new PWMHardware();
-  bool did_attach = new_pin->attach(pin, (uint32_t)msg->frequency,
-                                    (uint32_t)msg->resolution, expander_drv);
+  bool did_attach =
+      new_pin->attach(pin, (uint32_t)msg->frequency, (uint32_t)msg->resolution,
+                      msg->is_inverted, expander_drv);
   if (!did_attach) {
     Ws->error_handler->publishComponentError(msg->pin, "Failed to attach pin");
     delete new_pin;

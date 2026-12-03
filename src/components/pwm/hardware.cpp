@@ -70,12 +70,15 @@ static uint32_t scaleDuty16(uint16_t duty, uint32_t full) {
     @param  resolution The LEDC timer resolution, in bits, on ESP32. Other
                        cores run at nativePwmBits(): the broker's 16-bit
                        duty cycle is scaled to either.
+    @param  is_inverted If true (pwm.Add.is_inverted), the output is
+                        active-low: duty d drives 65535 - d, and the pin
+                        idles HIGH (logical off) once attached and detached.
     @param  expander_drv Pointer to an expander driver, or nullptr for
                          native pins.
     @return true if the pin was successfully attached, false otherwise
 */
 bool PWMHardware::attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
-                         ExpanderHardware *expander_drv) {
+                         bool is_inverted, ExpanderHardware *expander_drv) {
   bool has_expander = (expander_drv != nullptr);
 
   // Attach the pin
@@ -105,7 +108,12 @@ bool PWMHardware::attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
     _pin = pin;
     _frequency = frequency;
     _resolution = resolution;
+    _is_inverted = is_inverted;
     _duty_cycle = 0;
+    // A freshly attached pin idles low, which is "on" for an active-low
+    // output: park an inverted pin at logical off until the first write
+    if (_is_inverted)
+      writeDutyCycle(0);
   }
 
   return _is_attached;
@@ -127,11 +135,12 @@ bool PWMHardware::detach() {
 #ifdef ARDUINO_ARCH_ESP32
     did_detach = ledcDetach(_pin);
 #else
-    digitalWrite(_pin, LOW);
+    // Leave the pin at logical off: HIGH for an active-low output
+    digitalWrite(_pin, _is_inverted ? HIGH : LOW);
     did_detach = true;
 #endif
   } else {
-    _expander_drv->analogWrite(_pin, 0);
+    _expander_drv->analogWrite(_pin, _is_inverted ? 65535 : 0);
     did_detach = true;
   }
 
@@ -178,7 +187,8 @@ bool PWMHardware::writeDutyCycle(uint32_t duty) {
 
   if (_expander_drv != nullptr) {
     // Expander PWM (seesaw) is natively 16-bit: no scaling
-    _expander_drv->analogWrite(_pin, (uint16_t)duty);
+    _expander_drv->analogWrite(_pin,
+                               (uint16_t)(_is_inverted ? 65535u - duty : duty));
     return true;
   }
 
@@ -189,13 +199,19 @@ bool PWMHardware::writeDutyCycle(uint32_t duty) {
 #endif
   uint32_t out = scaleDuty16((uint16_t)duty, full);
 
-// Handle inversion for certain boards (e.g. Adafruit Feather ESP8266)
+  // Active-low outputs are inverted in the hardware's range, after scaling,
+  // so it stays exactly symmetric
+  bool invert = _is_inverted;
 #if defined(ARDUINO_ESP8266_ADAFRUIT_HUZZAH) && defined(STATUS_LED_PIN)
   // Adafruit Feather ESP8266's analogWrite() gets inverted since the builtin
-  // LED is reverse-wired. Inverted in the hardware's range, after scaling,
-  // so it stays exactly symmetric.
-  out = full - out;
+  // LED is reverse-wired. OR'd (not XOR'd) with is_inverted, so a broker
+  // that also flags that LED as inverted doesn't cancel the flip out.
+  // TODO: this still flips every native pin, as v1 did; decide whether it
+  // should be the LED pin only, or dropped for is_inverted from the broker.
+  invert = true;
 #endif
+  if (invert)
+    out = full - out;
 
 #ifdef ARDUINO_ARCH_ESP32
   return analogWrite(out);
