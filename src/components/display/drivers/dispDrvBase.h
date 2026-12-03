@@ -129,8 +129,10 @@ public:
       @brief  Sets the backlight control pin.
       @param  pin  Pin number for the backlight (-1 to disable).
       @param  active_low  True if the backlight is active-low (driven LOW = on).
-      @note   Move backlight pin into proto Add message instead of board
-              defines.
+      @note   The pin comes from board defines (TFT_BACKLITE, TFT_BACKLIGHT,
+              TFT_BACKLIGHT_INVERTED). The display Add no longer carries one
+              (adafruit/Wippersnapper_Protobuf#246); a runtime-controllable
+              backlight would be its own digital/pwm component.
   */
   void setBacklightPin(int16_t pin, bool active_low = false) {
     _pin_bl = pin;

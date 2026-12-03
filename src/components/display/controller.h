@@ -35,6 +35,8 @@ public:
   bool Handle_Display_Add(ws_display_Add *msg);
   bool Handle_Display_Remove(ws_display_Remove *msg);
   bool Handle_Display_Write(ws_display_Write *msg);
+  static ws_display_InterfaceDescriptor
+  identityDescriptor(const ws_display_InterfaceDescriptor &desc);
   void PublishDisplayComponentError(ws_display_InterfaceDescriptor iface,
                                     const char *error);
   void update(int32_t rssi, bool is_connected);
@@ -43,11 +45,9 @@ private:
   DisplayHardware *_displays[MAX_DISPLAYS] = {nullptr};
   uint8_t _num_displays;
   unsigned long _last_bar_update; ///< Timestamp of last status bar update
-  bool removeExistingDisplay(const char *name,
-                             const ws_display_InterfaceDescriptor *desc);
+  bool removeExistingDisplay(const ws_display_InterfaceDescriptor *desc);
   int8_t
   findDisplayIndexByDescriptor(const ws_display_InterfaceDescriptor *desc);
-  int8_t findDisplayIndexByName(const char *name);
 };
 extern wippersnapper *Ws; ///< Global V2 instance
 #endif                    // WS_DISPLAY_CONTROLLER_H
