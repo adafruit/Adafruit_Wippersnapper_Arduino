@@ -28,10 +28,48 @@ PWMHardware::~PWMHardware() {
 }
 
 /*!
+    @brief  The bit depth analogWrite() runs at on cores without ESP32 LEDC,
+            set by attach() where the core can change it. The cores' own
+            limits: ESP8266 analogWriteRange up to 16 bits (10 keeps its
+            software PWM accurate at kHz rates), RP2040/RP2350 12 bits up to
+            ~30 kHz at 125 MHz, SAMD maps any width onto its timers. Other
+            cores stay at Arduino's 8-bit default.
+    @return The analogWrite() bit depth.
+*/
+#ifndef ARDUINO_ARCH_ESP32
+static uint8_t nativePwmBits() {
+#if defined(ARDUINO_ARCH_ESP8266)
+  return 10;
+#elif defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_SAMD)
+  return 12;
+#else
+  return 8;
+#endif
+}
+#endif // ARDUINO_ARCH_ESP32
+
+/*!
+    @brief  Scales a 16-bit duty cycle to a backend's range, rounding to
+            nearest, in integer maths: 0 gives 0 and 65535 gives full
+            exactly, the result never decreases as duty rises, and it is
+            within half a step of the ideal. Divides by 65535, not 65536 (a
+            >>16 shift would lose 100%). 64-bit maths covers full up to 2^20
+            (ESP32 LEDC's deepest timer).
+    @param  duty The duty cycle, 0-65535.
+    @param  full The backend's count for 100% duty.
+    @return duty scaled to 0-full.
+*/
+static uint32_t scaleDuty16(uint16_t duty, uint32_t full) {
+  return (uint32_t)(((uint64_t)duty * full + 32767u) / 65535u);
+}
+
+/*!
     @brief  Attach a pin to the PWM hardware
     @param  pin The pin to attach
     @param  frequency The frequency of the PWM signal
-    @param  resolution The resolution of the PWM signal
+    @param  resolution The LEDC timer resolution, in bits, on ESP32. Other
+                       cores run at nativePwmBits(): the broker's 16-bit
+                       duty cycle is scaled to either.
     @param  expander_drv Pointer to an expander driver, or nullptr for
                          native pins.
     @return true if the pin was successfully attached, false otherwise
@@ -45,6 +83,17 @@ bool PWMHardware::attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
 #ifdef ARDUINO_ARCH_ESP32
     _is_attached = ledcAttach(pin, frequency, resolution);
 #else
+    // NOTE: these cores share one analogWrite() resolution and frequency
+    // across all pins, so the last pin attached sets them for every pin
+    // (the status LED only analogWrite()s once, at boot, before any attach)
+#if defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_RP2040) ||           \
+    defined(ARDUINO_ARCH_SAMD)
+    analogWriteResolution(nativePwmBits());
+#endif
+#if defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_RP2040)
+    if (frequency > 0)
+      analogWriteFreq(frequency);
+#endif
     _is_attached = true;
 #endif
   } else {
@@ -106,40 +155,54 @@ bool PWMHardware::write(ws_pwm_Write *msg) {
 }
 
 /*!
-    @brief  Writes a duty cycle to a PWM pin with a fixed frequency
-            of 5kHz and 8-bit resolution.
-    @param  duty The desired duty cycle to write to the pin.
-    @return true if the duty cycle was successfully written, false otherwise
+    @brief  Writes a duty cycle to a PWM pin, scaled from the broker's fixed
+            16-bit range to the pin's hardware range (adafruit/
+            Adafruit_Wippersnapper_Arduino#1188): ESP32 LEDC 0 to 2^N (its
+            100%, ledcWrite() turns 2^N-1 and up into full on), other cores
+            0 to 2^nativePwmBits()-1, an expander's 16-bit PWM unscaled.
+    @param  duty The duty cycle, 0-65535 (pwm.Write.duty_cycle; a negative
+                 int32 arrives here above 65535 and is rejected too).
+    @return true if the duty cycle was written, false if the pin isn't
+            attached, duty is out of range or the write failed.
 */
 bool PWMHardware::writeDutyCycle(uint32_t duty) {
   if (!_is_attached)
     return false;
 
-  bool did_write = false;
-  bool has_expander = (_expander_drv != nullptr);
+  if (duty > 65535u) {
+    WS_DEBUG_PRINT("[pwm] Error: duty_cycle out of range (0-65535): ");
+    WS_DEBUG_PRINTLNVAR(duty);
+    return false;
+  }
+  _duty_cycle = duty;
+
+  if (_expander_drv != nullptr) {
+    // Expander PWM (seesaw) is natively 16-bit: no scaling
+    _expander_drv->analogWrite(_pin, (uint16_t)duty);
+    return true;
+  }
+
+#ifdef ARDUINO_ARCH_ESP32
+  uint32_t full = 1UL << _resolution;
+#else
+  uint32_t full = (1UL << nativePwmBits()) - 1;
+#endif
+  uint32_t out = scaleDuty16((uint16_t)duty, full);
 
 // Handle inversion for certain boards (e.g. Adafruit Feather ESP8266)
 #if defined(ARDUINO_ESP8266_ADAFRUIT_HUZZAH) && defined(STATUS_LED_PIN)
   // Adafruit Feather ESP8266's analogWrite() gets inverted since the builtin
-  // LED is reverse-wired
-  _duty_cycle = 255 - duty;
-#else
-  _duty_cycle = duty;
+  // LED is reverse-wired. Inverted in the hardware's range, after scaling,
+  // so it stays exactly symmetric.
+  out = full - out;
 #endif
 
-  if (!has_expander) {
 #ifdef ARDUINO_ARCH_ESP32
-    did_write = analogWrite(_duty_cycle);
+  return analogWrite(out);
 #else
-    analogWrite(_pin, duty);
-    did_write = true;
+  ::analogWrite(_pin, (int)out);
+  return true;
 #endif
-  } else {
-    _expander_drv->analogWrite(_pin, (uint16_t)duty);
-    did_write = true;
-  }
-
-  return did_write;
 }
 
 /*!
