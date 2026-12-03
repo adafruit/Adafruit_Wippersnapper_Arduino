@@ -14,7 +14,8 @@
  */
 #include "hardware.h"
 
-#define UINT_16BIT_MAX 65535u
+#define UINT_16BIT_MAX                                                         \
+  65535u ///< pwm.Write.duty_cycle's full scale (100% duty), a fixed 16 bits
 
 /*!
     @brief  Ctor for PWMHardware
@@ -68,8 +69,7 @@ static uint32_t scaleDuty16(uint16_t duty, uint32_t full) {
     return full;
 
   uint32_t scaled =
-      (uint32_t)(((uint64_t)duty * full + UINT_16BIT_MAX / 2) /
-                 UINT_16BIT_MAX);
+      (uint32_t)(((uint64_t)duty * full + UINT_16BIT_MAX / 2) / UINT_16BIT_MAX);
   return scaled > full ? full : scaled;
 }
 
@@ -202,9 +202,8 @@ bool PWMHardware::writeDutyCycle(uint32_t duty) {
 
   if (_expander_drv != nullptr) {
     // Expander PWM (seesaw) is natively 16-bit: no scaling
-    _expander_drv->analogWrite(_pin,
-                               (uint16_t)(_is_inverted ? UINT_16BIT_MAX - duty
-                                                       : duty));
+    _expander_drv->analogWrite(
+        _pin, (uint16_t)(_is_inverted ? UINT_16BIT_MAX - duty : duty));
     return true;
   }
 
@@ -238,7 +237,15 @@ bool PWMHardware::writeDutyCycle(uint32_t duty) {
 }
 
 /*!
-    @brief  Writes a frequency to a PWM pin with a fixed duty cycle.
+    @brief  Writes a frequency to a PWM pin with a fixed duty cycle. On
+            ESP32, ledcWriteTone() reconfigures the pin's LEDC timer to 10
+            bits at freq, so _resolution and _frequency follow it: a duty
+            write after a tone then scales to the 10-bit timer, not the
+            Add's resolution (adafruit/Adafruit_Wippersnapper_Arduino#1190).
+            NOTE: LEDC pins attached with the same frequency and resolution
+            share a timer, so a tone retunes those too; their _resolution
+            isn't updated (the broker's tone and fixed-frequency pins attach
+            at different frequencies, so they don't share).
     @param  freq The desired frequency to write to the pin.
     @return The frequency that was written to the pin.
 */
@@ -255,6 +262,11 @@ uint32_t PWMHardware::writeTone(uint32_t freq) {
   uint32_t rc = 0;
 #ifdef ARDUINO_ARCH_ESP32
   rc = ledcWriteTone(_pin, freq);
+  // freq 0 only writes duty 0 and leaves the timer as it was
+  if (freq > 0 && rc > 0) {
+    _resolution = 10; // ledcWriteTone()'s fixed timer resolution
+    _frequency = rc;
+  }
 #else
   tone(_pin, freq);
   rc = freq;
