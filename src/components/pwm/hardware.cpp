@@ -31,24 +31,15 @@ PWMHardware::~PWMHardware() {
 }
 
 /*!
-    @brief  The bit depth analogWrite() runs at on cores without ESP32 LEDC,
-            set by attach() where the core can change it. The cores' own
-            limits: ESP8266 analogWriteRange up to 16 bits (10 keeps its
-            software PWM accurate at kHz rates), RP2040/RP2350 12 bits up to
-            ~30 kHz at 125 MHz, SAMD maps any width onto its timers. Other
-            cores stay at Arduino's 8-bit default.
+    @brief  The bit depth analogWrite() runs at on cores without ESP32 LEDC.
+            It is each core's own default, 8 bits (ESP8266, RP2040/RP2350,
+            SAMD), which attach() leaves as it is: the 16-bit duty cycle is
+            scaled down to it, and nothing else that analogWrite()s (e.g.
+            the status LED) sees its range change.
     @return The analogWrite() bit depth.
 */
 #ifndef ARDUINO_ARCH_ESP32
-static uint8_t nativePwmBits() {
-#if defined(ARDUINO_ARCH_ESP8266)
-  return 10;
-#elif defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_SAMD)
-  return 12;
-#else
-  return 8;
-#endif
-}
+static uint8_t nativePwmBits() { return 8; }
 #endif // ARDUINO_ARCH_ESP32
 
 /*!
@@ -99,16 +90,13 @@ bool PWMHardware::attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
 #ifdef ARDUINO_ARCH_ESP32
     _is_attached = ledcAttach(pin, frequency, resolution);
 #else
-    // NOTE: these cores share one analogWrite() resolution and frequency
-    // across all pins, so the last pin attached sets them for every pin
-    // (the status LED only analogWrite()s once, at boot, before any attach)
-#if defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_RP2040) ||           \
-    defined(ARDUINO_ARCH_SAMD)
-    analogWriteResolution(nativePwmBits());
-#endif
+    // ESP8266 and RP2040/RP2350 have one analogWrite() frequency shared by
+    // every pin: set it to this pin's frequency here, which also changes it
+    // for any other analogWrite() pin. Their resolution, like SAMD's (whose
+    // core can't set a frequency), stays at the core's 8-bit default for
+    // all pins (see nativePwmBits()).
 #if defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_RP2040)
-    if (frequency > 0)
-      analogWriteFreq(frequency);
+    analogWriteFreq(frequency);
 #endif
     _is_attached = true;
 #endif
