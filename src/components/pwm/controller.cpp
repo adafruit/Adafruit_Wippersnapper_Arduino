@@ -15,6 +15,10 @@
 #include "controller.h"
 #include "../expander/controller.h"
 
+#ifdef ARDUINO_ARCH_ESP32
+static constexpr int32_t PWM_MAX_RESOLUTION_BITS = 20;
+#endif
+
 /*!
     @brief  Ctor for PWMController.
 */
@@ -106,6 +110,21 @@ bool PWMController::Router(pb_istream_t *stream) {
     @return True if the message was handled successfully, false otherwise.
 */
 bool PWMController::Handle_PWM_Add(ws_pwm_Add *msg) {
+  if (msg->frequency <= 0) {
+    Ws->error_handler->publishComponentError(msg->pin,
+                                             "Invalid PWM frequency");
+    return false;
+  }
+  if (msg->resolution <= 0
+#ifdef ARDUINO_ARCH_ESP32
+      || msg->resolution > PWM_MAX_RESOLUTION_BITS
+#endif
+  ) {
+    Ws->error_handler->publishComponentError(msg->pin,
+                                             "Invalid PWM resolution");
+    return false;
+  }
+
   uint8_t pin = 0;
   ExpanderHardware *expander_drv = nullptr;
   if (!Ws->_expander_controller->ResolvePinName(msg->pin, pin, &expander_drv)) {

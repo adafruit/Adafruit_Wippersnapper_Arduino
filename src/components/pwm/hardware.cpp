@@ -14,6 +14,8 @@
  */
 #include "hardware.h"
 
+#define UINT_16BIT_MAX 65535u
+
 /*!
     @brief  Ctor for PWMHardware
 */
@@ -60,7 +62,15 @@ static uint8_t nativePwmBits() {
     @return duty scaled to 0-full.
 */
 static uint32_t scaleDuty16(uint16_t duty, uint32_t full) {
-  return (uint32_t)(((uint64_t)duty * full + 32767u) / 65535u);
+  if (duty == 0)
+    return 0;
+  if (duty >= UINT_16BIT_MAX)
+    return full;
+
+  uint32_t scaled =
+      (uint32_t)(((uint64_t)duty * full + UINT_16BIT_MAX / 2) /
+                 UINT_16BIT_MAX);
+  return scaled > full ? full : scaled;
 }
 
 /*!
@@ -79,6 +89,9 @@ static uint32_t scaleDuty16(uint16_t duty, uint32_t full) {
 */
 bool PWMHardware::attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
                          bool is_inverted, ExpanderHardware *expander_drv) {
+  if (frequency == 0)
+    return false;
+
   bool has_expander = (expander_drv != nullptr);
 
   // Attach the pin
@@ -140,7 +153,8 @@ bool PWMHardware::detach() {
     did_detach = true;
 #endif
   } else {
-    _expander_drv->analogWrite(_pin, _is_inverted ? 65535 : 0);
+    // analogWrite needs full-scale 16-bit values; HIGH would only be 1.
+    _expander_drv->analogWrite(_pin, _is_inverted ? UINT_16BIT_MAX : 0);
     did_detach = true;
   }
 
@@ -166,9 +180,10 @@ bool PWMHardware::write(ws_pwm_Write *msg) {
 /*!
     @brief  Writes a duty cycle to a PWM pin, scaled from the broker's fixed
             16-bit range to the pin's hardware range (adafruit/
-            Adafruit_Wippersnapper_Arduino#1188): ESP32 LEDC 0 to 2^N (its
-            100%, ledcWrite() turns 2^N-1 and up into full on), other cores
-            0 to 2^nativePwmBits()-1, an expander's 16-bit PWM unscaled.
+            Adafruit_Wippersnapper_Arduino#1188): ESP32 LEDC 0 to 2^N
+            (2^N is 100% and arduino-esp32 3.3.x treats 2^N−1 as "full on"),
+            other cores 0 to 2^nativePwmBits()-1, an expander's 16-bit PWM
+            unscaled.
     @param  duty The duty cycle, 0-65535 (pwm.Write.duty_cycle; a negative
                  int32 arrives here above 65535 and is rejected too).
     @return true if the duty cycle was written, false if the pin isn't
@@ -178,7 +193,7 @@ bool PWMHardware::writeDutyCycle(uint32_t duty) {
   if (!_is_attached)
     return false;
 
-  if (duty > 65535u) {
+  if (duty > UINT_16BIT_MAX) {
     WS_DEBUG_PRINT("[pwm] Error: duty_cycle out of range (0-65535): ");
     WS_DEBUG_PRINTLNVAR(duty);
     return false;
@@ -188,7 +203,8 @@ bool PWMHardware::writeDutyCycle(uint32_t duty) {
   if (_expander_drv != nullptr) {
     // Expander PWM (seesaw) is natively 16-bit: no scaling
     _expander_drv->analogWrite(_pin,
-                               (uint16_t)(_is_inverted ? 65535u - duty : duty));
+                               (uint16_t)(_is_inverted ? UINT_16BIT_MAX - duty
+                                                       : duty));
     return true;
   }
 
