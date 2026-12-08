@@ -104,7 +104,7 @@ public:
     _hiddenIdx = -1;
 
     // Perform a network scan, CYW43 reports hidden networks with no SSID
-    int n = WiFi.scanNetworks();
+    int n = scanNetworksFed();
     if (n <= 0) {
       // a hidden network may still answer the directed scan below
       WS_DEBUG_PRINTLN("No visible WiFi networks found!");
@@ -483,57 +483,105 @@ protected:
   }
 
   /*!
+  @brief  Scans for WiFi networks, feeding the WDT while the scan runs.
+  @note   WiFi.scanNetworks() waits up to 10 s for the scan without feeding
+          the WDT, longer than the RP2040's ~8.4 s hardware WDT.
+  @return Number of networks found, 0 if none or the scan failed.
+  */
+  int scanNetworksFed() {
+    Ws->_wdt->feed();
+    if (WiFi.scanNetworks(true) == 0)
+      return 0; // the scan didn't start
+    uint32_t scanStart = millis();
+    int n;
+    while ((n = WiFi.scanComplete()) < 0 &&
+           millis() - scanStart < TEN_SECONDS_IN_MS) {
+      WS_DELAY_WITH_WDT(10);
+    }
+    Ws->_wdt->feed();
+    return n < 0 ? 0 : n;
+  }
+
+  /*!
   @brief  Joins a network and waits for its IP address.
+  @note   On arduino-pico 6.5.0, WiFi.beginNoBlock() returns as soon as the
+          join has started. Its CYW43::begin() has a last-attempt wait with no
+          timeout, reached only if the join's AUTH event arrives between the
+          join starting and its first check; it can't feed the WDT, and only
+          arduino-pico can bound it.
   @param  ssid
           The network's SSID.
   @param  pass
           The network's password, NULL for an open network.
+  @param  bssid
+          The access point to join, NULL for any with this SSID.
   @return True once connected, False otherwise.
   */
-  bool joinAndWait(const char *ssid, const char *pass) {
+  bool joinAndWait(const char *ssid, const char *pass,
+                   const uint8_t *bssid = NULL) {
     Ws->_wdt->feed();
-    int beginResult = WiFi.beginNoBlock(ssid, pass);
+    int beginResult = WiFi.beginNoBlock(ssid, pass, bssid);
     return waitForConnection(beginResult);
   }
 
   /*!
-  @brief  Connects to the strongest configured network in range, trying the
-          next strongest on failure. Replaces WiFiMulti::run(), which waits
-          in WiFi.begin() past the hardware WDT period without feeding it.
+  @brief  Connects to the strongest configured access point in range, then
+          the next strongest on failure, including other access points with
+          the same SSID. Replaces WiFiMulti::run(), which waits for the
+          connection past the hardware WDT period without feeding it.
   @return True if connected, False if no configured network connected.
   */
   bool connectStrongest() {
-    int n = WiFi.scanNetworks();
-    Ws->_wdt->feed();
-    // Index 0 is the default network, k is _multiNetworksV2[k-1]
-    bool tried[WS_MAX_ALT_WIFI_NETWORKS + 1] = {false};
-    while (true) {
-      int best = -1;
-      int32_t bestRssi = INT32_MIN;
-      for (int i = 0; i < n; i++) {
-        const char *scanSsid = WiFi.SSID(i);
-        if (scanSsid == NULL || scanSsid[0] == '\0')
-          continue; // hidden networks don't broadcast their SSID
-        for (int k = 0; k <= WS_MAX_ALT_WIFI_NETWORKS; k++) {
-          const char *ssid =
-              (k == 0) ? _ssid : Ws->_multiNetworksV2[k - 1].ssid;
-          if (!tried[k] && strlen(ssid) > 0 && strcmp(ssid, scanSsid) == 0 &&
-              WiFi.RSSI(i) > bestRssi) {
-            best = k;
-            bestRssi = WiFi.RSSI(i);
-          }
-        }
+    /** An access point from the scan with a configured SSID */
+    struct {
+      int8_t cred;      ///< 0 default network, k _multiNetworksV2[k-1]
+      int32_t rssi;     ///< Signal strength
+      uint8_t bssid[6]; ///< Access point MAC address
+    } aps[8];           // strongest first
+    const int maxAps = sizeof(aps) / sizeof(aps[0]);
+    int nAps = 0;
+
+    // Copy the matches out first, a join may clear the scan results
+    int n = scanNetworksFed();
+    for (int i = 0; i < n; i++) {
+      const char *scanSsid = WiFi.SSID(i);
+      if (scanSsid == NULL || scanSsid[0] == '\0')
+        continue; // hidden networks don't broadcast their SSID
+      int cred = -1;
+      for (int k = 0; k <= WS_MAX_ALT_WIFI_NETWORKS && cred < 0; k++) {
+        const char *ssid = (k == 0) ? _ssid : Ws->_multiNetworksV2[k - 1].ssid;
+        if (strlen(ssid) > 0 && strcmp(ssid, scanSsid) == 0)
+          cred = k;
       }
-      if (best < 0)
-        return false;
-      tried[best] = true;
-      bool connected = (best == 0)
-                           ? joinAndWait(_ssid, _pass)
-                           : joinAndWait(Ws->_multiNetworksV2[best - 1].ssid,
-                                         Ws->_multiNetworksV2[best - 1].pass);
-      if (connected)
+      if (cred < 0)
+        continue;
+      // Insert by RSSI, dropping the weakest when full
+      int32_t rssi = WiFi.RSSI(i);
+      int pos = nAps;
+      while (pos > 0 && aps[pos - 1].rssi < rssi)
+        pos--;
+      if (pos >= maxAps)
+        continue;
+      if (nAps < maxAps)
+        nAps++;
+      for (int j = nAps - 1; j > pos; j--)
+        aps[j] = aps[j - 1];
+      aps[pos].cred = cred;
+      aps[pos].rssi = rssi;
+      WiFi.BSSID(i, aps[pos].bssid);
+    }
+
+    for (int i = 0; i < nAps; i++) {
+      const char *ssid = (aps[i].cred == 0)
+                             ? _ssid
+                             : Ws->_multiNetworksV2[aps[i].cred - 1].ssid;
+      const char *pass = (aps[i].cred == 0)
+                             ? _pass
+                             : Ws->_multiNetworksV2[aps[i].cred - 1].pass;
+      if (joinAndWait(ssid, pass, aps[i].bssid))
         return true;
     }
+    return false;
   }
 
   /*!
