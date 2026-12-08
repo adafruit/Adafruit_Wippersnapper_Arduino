@@ -1060,6 +1060,18 @@ jobs:
           # Copy files to WipperSnapper's src/nanopb directory
           cp nanopb/pb_common.* nanopb/pb_encode.* nanopb/pb_decode.* src/nanopb
           mv nanopb/pb.h src/nanopb/nanopb.pb.h
+      # UAT ONLY (DO NOT MERGE): the released core (6.5.0) doesn't have earlephilhower/arduino-pico#3687
+      # (CYW43: start DHCP after the join completes). Install the core first, so ci-arduino's own
+      # `core install` finds it and leaves it, then patch it.
+      - name: "UAT ONLY: rp2040 core + earlephilhower/arduino-pico#3687"
+        run: |
+          URL=https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+          arduino-cli core update-index --additional-urls "$URL"
+          arduino-cli core install rp2040:rp2040 --additional-urls "$URL"
+          d=$(ls -d "$HOME"/.arduino15/packages/rp2040/hardware/rp2040/*/ | sort -V | tail -1)
+          echo "rp2040 core: $d"
+          patch -d "$d" -p1 < .github/uat/arduino-pico-3687.patch
+          grep -n "_staLinkUpDelayMs" "$d/cores/rp2040/cyw43_wrappers.cpp"
       - name: build RP2040 platforms
         run: python3 ci/build_platform.py ${{ matrix.arduino-platform }} --build_timeout 48000
       - name: Key core downloads by installed core versions
