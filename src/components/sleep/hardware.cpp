@@ -19,6 +19,16 @@
 #include <WiFi.h>   // WiFi.powerOff() / powerOn(), arduino-pico >= 6.4.0
 #define WS_RP_RADIO ///< On-board CYW43 radio to power off around sleep
 #endif
+// TODO: remove once a SleepyDog release has the RP sleep API. Shows in the CI
+// build log that arduino-cli picked the SleepyDog with the API and whether
+// the arduino-pico core has LowPower (>= 6.4.0), i.e. whether sleep works.
+#ifdef WS_RP_SLEEP
+#if SLEEPYDOG_RP_LOWPOWER
+#pragma message "WS sleep: SleepyDog RP sleep API, LowPower engine on"
+#else
+#pragma message "WS sleep: SleepyDog RP sleep API, LowPower engine OFF"
+#endif
+#endif
 #ifdef ARDUINO_ARCH_ESP32
 #include <stdlib.h>
 // Stored in RTC memory to persist across sleep cycles

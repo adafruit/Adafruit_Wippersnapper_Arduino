@@ -62,6 +62,12 @@ on:
 
 env:
   CI_ARDUINO_REF: ci-wippersnapper
+  # TEMP: Adafruit SleepyDog with the RP2040/RP2350 sleep API
+  # (adafruit/Adafruit_SleepyDog#74), cloned into the sketchbook as
+  # libraries/Adafruit_SleepyDog: that folder name matches the header, so
+  # arduino-cli picks it over the Library Manager copy (1.8.4). Remove once a
+  # SleepyDog release has the API.
+  SLEEPYDOG_REF: rp-sleep-method-api
 
 jobs:
   nanopb-warm:
@@ -318,6 +324,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/adafruit/Adafruit_HX8357_Library.git /home/runner/Arduino/libraries/Adafruit_HX8357_Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_ILI9341.git /home/runner/Arduino/libraries/Adafruit_ILI9341
           clone_retry --quiet https://github.com/adafruit/Adafruit_STMPE610.git /home/runner/Arduino/libraries/Adafruit_STMPE610
@@ -582,6 +589,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/adafruit/Adafruit_HX8357_Library.git /home/runner/Arduino/libraries/Adafruit_HX8357_Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_ILI9341.git /home/runner/Arduino/libraries/Adafruit_ILI9341
           clone_retry --quiet https://github.com/adafruit/Adafruit_STMPE610.git /home/runner/Arduino/libraries/Adafruit_STMPE610
@@ -748,6 +756,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
       - name: Restore cached nanopb
         id: cache-nanopb-restore
         uses: actions/cache/restore@v6
@@ -904,6 +913,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/adafruit/WiFiNINA.git /home/runner/Arduino/libraries/WiFiNINA
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_TinyUSB_Arduino /home/runner/Arduino/libraries/Adafruit_TinyUSB_Arduino
       - name: Restore cached nanopb
@@ -1030,6 +1040,7 @@ jobs:
         run: |
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_SPIFlash.git /home/runner/Arduino/libraries/Adafruit_SPIFlash
           clone_retry --quiet https://github.com/adafruit/Adafruit_TinyUSB_Arduino /home/runner/Arduino/libraries/Adafruit_TinyUSB_Arduino
@@ -1145,6 +1156,7 @@ jobs:
         run: |
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
       - name: Restore cached nanopb
         id: cache-nanopb-restore
@@ -1300,6 +1312,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/adafruit/Adafruit_HX8357_Library.git /home/runner/Arduino/libraries/Adafruit_HX8357_Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_ILI9341.git /home/runner/Arduino/libraries/Adafruit_ILI9341
           clone_retry --quiet https://github.com/adafruit/Adafruit_STMPE610.git /home/runner/Arduino/libraries/Adafruit_STMPE610
@@ -1457,6 +1470,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
       - name: Restore cached nanopb
         id: cache-nanopb-restore
         uses: actions/cache/restore@v6
@@ -1635,6 +1649,7 @@ jobs:
           for lib in $EXTRA_LIBS; do
             clone_retry --quiet "https://github.com/$lib.git" "/home/runner/Arduino/libraries/${lib#*/}"
           done
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
       - name: Restore cached nanopb
         id: cache-nanopb-restore
         uses: actions/cache/restore@v6
