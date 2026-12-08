@@ -574,7 +574,8 @@ bool SleepHardware::HasRpWakePin() { return rp_wake_pin >= 0; }
             SleepyDog and arduino-pico's LowPower docs advise: powered, it
             draws about 20 mA through the sleep. Call it last before
             sleeping: the board's LED is wired to that chip, and using the
-            LED powers the chip on again.
+            LED powers the chip on again. An ESP32 WiFi co-processor (Fruit
+            Jam's ESP32-C6), which SleepyDog doesn't see, is held in reset.
 */
 void SleepHardware::RadioOff() {
 #ifdef WS_RP_RADIO
@@ -582,6 +583,11 @@ void SleepHardware::RadioOff() {
     WiFi.powerOff();
     WS_DEBUG_PRINTLN("[sleep] WiFi chip powered off");
   }
+#endif
+#ifdef ESP32_RESETN
+  pinMode(ESP32_RESETN, OUTPUT);
+  digitalWrite(ESP32_RESETN, LOW);
+  WS_DEBUG_PRINTLN("[sleep] WiFi co-processor held in reset");
 #endif
 }
 
@@ -591,6 +597,8 @@ void SleepHardware::RadioOff() {
             and feeds the watchdog meanwhile (powerOn(true) blocks for up to
             30 s, longer than the RP watchdog's hardware maximum). Call it
             first after waking, before anything uses the board's LED.
+            Releases an ESP32 WiFi co-processor from reset and lets nina-fw
+            boot before the network code talks to it over SPI.
 */
 void SleepHardware::RadioOn() {
 #ifdef WS_RP_RADIO
@@ -598,6 +606,12 @@ void SleepHardware::RadioOn() {
     WiFi.powerOn(false);
     WS_DEBUG_PRINTLN("[sleep] WiFi chip powered on");
   }
+#endif
+#ifdef ESP32_RESETN
+  digitalWrite(ESP32_RESETN, HIGH);
+  // Same boot wait as airlift_wifi::resetAirLift()
+  WS_DELAY_WITH_WDT(2 * ONE_SECOND_IN_MS);
+  WS_DEBUG_PRINTLN("[sleep] WiFi co-processor released from reset");
 #endif
 }
 
