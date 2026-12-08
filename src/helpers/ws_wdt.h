@@ -27,10 +27,10 @@
 
 /// SleepyDog has the RP2040/RP2350 sleep API (Watchdog.lightSleep(),
 /// deepSleep(), wakeReason(), sleepCapabilities(), adafruit/Adafruit_SleepyDog
-/// PR 74). SleepyDogRPGate.h defines SLEEPYDOG_RP_LOWPOWER (0 or 1) whenever
-/// the API is present; at 0 (arduino-pico < 6.4.0) every sleep returns an
+/// PR 74), which defines SLEEPYDOG_RP_SLEEP_API. The API exists even when its
+/// LowPower engine is off (arduino-pico < 6.4.0): then every sleep returns an
 /// error and sleepCapabilities() is 0, which the sleep component reports.
-#if defined(ARDUINO_ARCH_RP2040) && defined(SLEEPYDOG_RP_LOWPOWER)
+#if defined(ARDUINO_ARCH_RP2040) && defined(SLEEPYDOG_RP_SLEEP_API)
 #define WS_RP_SLEEP
 #endif
 
