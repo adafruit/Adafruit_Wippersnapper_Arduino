@@ -30,7 +30,7 @@ public:
   PWMHardware();
   ~PWMHardware();
   bool attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
-              ExpanderHardware *expander_drv);
+              bool is_inverted, ExpanderHardware *expander_drv);
   bool detach();
   bool write(ws_pwm_Write *msg);
   uint8_t GetPin();
@@ -44,6 +44,7 @@ private:
   bool writeDutyCycle(uint32_t duty);
   uint32_t writeTone(uint32_t freq);
   bool _is_attached;
+  bool _is_inverted = false;
   uint8_t _pin;
   uint32_t _frequency;
   uint32_t _resolution;

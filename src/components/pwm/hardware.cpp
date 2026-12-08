@@ -14,6 +14,9 @@
  */
 #include "hardware.h"
 
+#define UINT_16BIT_MAX                                                         \
+  65535u ///< pwm.Write.duty_cycle's full scale (100% duty), a fixed 16 bits
+
 /*!
     @brief  Ctor for PWMHardware
 */
@@ -28,16 +31,58 @@ PWMHardware::~PWMHardware() {
 }
 
 /*!
+    @brief  The bit depth analogWrite() runs at on cores without ESP32 LEDC.
+            It is each core's own default, 8 bits (ESP8266, RP2040/RP2350,
+            SAMD), which attach() leaves as it is: the 16-bit duty cycle is
+            scaled down to it, and nothing else that analogWrite()s (e.g.
+            the status LED) sees its range change.
+    @return The analogWrite() bit depth.
+*/
+#ifndef ARDUINO_ARCH_ESP32
+static uint8_t nativePwmBits() { return 8; }
+#endif // ARDUINO_ARCH_ESP32
+
+/*!
+    @brief  Scales a 16-bit duty cycle to a backend's range, rounding to
+            nearest, in integer maths: 0 gives 0 and 65535 gives full
+            exactly, the result never decreases as duty rises, and it is
+            within half a step of the ideal. Divides by 65535, not 65536 (a
+            >>16 shift would lose 100%). 64-bit maths covers full up to 2^20
+            (ESP32 LEDC's deepest timer).
+    @param  duty The duty cycle, 0-65535.
+    @param  full The backend's count for 100% duty.
+    @return duty scaled to 0-full.
+*/
+static uint32_t scaleDuty16(uint16_t duty, uint32_t full) {
+  if (duty == 0)
+    return 0;
+  if (duty >= UINT_16BIT_MAX)
+    return full;
+
+  uint32_t scaled =
+      (uint32_t)(((uint64_t)duty * full + UINT_16BIT_MAX / 2) / UINT_16BIT_MAX);
+  return scaled > full ? full : scaled;
+}
+
+/*!
     @brief  Attach a pin to the PWM hardware
     @param  pin The pin to attach
     @param  frequency The frequency of the PWM signal
-    @param  resolution The resolution of the PWM signal
+    @param  resolution The LEDC timer resolution, in bits, on ESP32. Other
+                       cores run at nativePwmBits(): the broker's 16-bit
+                       duty cycle is scaled to either.
+    @param  is_inverted If true (pwm.Add.is_inverted), the output is
+                        active-low: duty d drives 65535 - d, and the pin
+                        idles HIGH (logical off) once attached and detached.
     @param  expander_drv Pointer to an expander driver, or nullptr for
                          native pins.
     @return true if the pin was successfully attached, false otherwise
 */
 bool PWMHardware::attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
-                         ExpanderHardware *expander_drv) {
+                         bool is_inverted, ExpanderHardware *expander_drv) {
+  if (frequency == 0)
+    return false;
+
   bool has_expander = (expander_drv != nullptr);
 
   // Attach the pin
@@ -45,6 +90,14 @@ bool PWMHardware::attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
 #ifdef ARDUINO_ARCH_ESP32
     _is_attached = ledcAttach(pin, frequency, resolution);
 #else
+    // ESP8266 and RP2040/RP2350 have one analogWrite() frequency shared by
+    // every pin: set it to this pin's frequency here, which also changes it
+    // for any other analogWrite() pin. Their resolution, like SAMD's (whose
+    // core can't set a frequency), stays at the core's 8-bit default for
+    // all pins (see nativePwmBits()).
+#if defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_RP2040)
+    analogWriteFreq(frequency);
+#endif
     _is_attached = true;
 #endif
   } else {
@@ -56,7 +109,12 @@ bool PWMHardware::attach(uint8_t pin, uint32_t frequency, uint32_t resolution,
     _pin = pin;
     _frequency = frequency;
     _resolution = resolution;
+    _is_inverted = is_inverted;
     _duty_cycle = 0;
+    // A freshly attached pin idles low, which is "on" for an active-low
+    // output: park an inverted pin at logical off until the first write
+    if (_is_inverted)
+      writeDutyCycle(0);
   }
 
   return _is_attached;
@@ -78,11 +136,13 @@ bool PWMHardware::detach() {
 #ifdef ARDUINO_ARCH_ESP32
     did_detach = ledcDetach(_pin);
 #else
-    digitalWrite(_pin, LOW);
+    // Leave the pin at logical off: HIGH for an active-low output
+    digitalWrite(_pin, _is_inverted ? HIGH : LOW);
     did_detach = true;
 #endif
   } else {
-    _expander_drv->analogWrite(_pin, 0);
+    // analogWrite needs full-scale 16-bit values; HIGH would only be 1.
+    _expander_drv->analogWrite(_pin, _is_inverted ? UINT_16BIT_MAX : 0);
     did_detach = true;
   }
 
@@ -106,44 +166,74 @@ bool PWMHardware::write(ws_pwm_Write *msg) {
 }
 
 /*!
-    @brief  Writes a duty cycle to a PWM pin with a fixed frequency
-            of 5kHz and 8-bit resolution.
-    @param  duty The desired duty cycle to write to the pin.
-    @return true if the duty cycle was successfully written, false otherwise
+    @brief  Writes a duty cycle to a PWM pin, scaled from the broker's fixed
+            16-bit range to the pin's hardware range (adafruit/
+            Adafruit_Wippersnapper_Arduino#1188): ESP32 LEDC 0 to 2^N
+            (2^N is 100% and arduino-esp32 3.3.x treats 2^N−1 as "full on"),
+            other cores 0 to 2^nativePwmBits()-1, an expander's 16-bit PWM
+            unscaled.
+    @param  duty The duty cycle, 0-65535 (pwm.Write.duty_cycle; a negative
+                 int32 arrives here above 65535 and is rejected too).
+    @return true if the duty cycle was written, false if the pin isn't
+            attached, duty is out of range or the write failed.
 */
 bool PWMHardware::writeDutyCycle(uint32_t duty) {
   if (!_is_attached)
     return false;
 
-  bool did_write = false;
-  bool has_expander = (_expander_drv != nullptr);
-
-// Handle inversion for certain boards (e.g. Adafruit Feather ESP8266)
-#if defined(ARDUINO_ESP8266_ADAFRUIT_HUZZAH) && defined(STATUS_LED_PIN)
-  // Adafruit Feather ESP8266's analogWrite() gets inverted since the builtin
-  // LED is reverse-wired
-  _duty_cycle = 255 - duty;
-#else
+  if (duty > UINT_16BIT_MAX) {
+    WS_DEBUG_PRINT("[pwm] Error: duty_cycle out of range (0-65535): ");
+    WS_DEBUG_PRINTLNVAR(duty);
+    return false;
+  }
   _duty_cycle = duty;
-#endif
 
-  if (!has_expander) {
-#ifdef ARDUINO_ARCH_ESP32
-    did_write = analogWrite(_duty_cycle);
-#else
-    analogWrite(_pin, duty);
-    did_write = true;
-#endif
-  } else {
-    _expander_drv->analogWrite(_pin, (uint16_t)duty);
-    did_write = true;
+  if (_expander_drv != nullptr) {
+    // Expander PWM (seesaw) is natively 16-bit: no scaling
+    _expander_drv->analogWrite(
+        _pin, (uint16_t)(_is_inverted ? UINT_16BIT_MAX - duty : duty));
+    return true;
   }
 
-  return did_write;
+#ifdef ARDUINO_ARCH_ESP32
+  uint32_t full = 1UL << _resolution;
+#else
+  uint32_t full = (1UL << nativePwmBits()) - 1;
+#endif
+  uint32_t out = scaleDuty16((uint16_t)duty, full);
+
+  // Active-low outputs are inverted in the hardware's range, after scaling,
+  // so it stays exactly symmetric
+  bool invert = _is_inverted;
+#if defined(ARDUINO_ESP8266_ADAFRUIT_HUZZAH) && defined(STATUS_LED_PIN)
+  // Adafruit Feather ESP8266's analogWrite() gets inverted since the builtin
+  // LED is reverse-wired. OR'd (not XOR'd) with is_inverted, so a broker
+  // that also flags that LED as inverted doesn't cancel the flip out.
+  // TODO: this still flips every native pin, as v1 did; decide whether it
+  // should be the LED pin only, or dropped for is_inverted from the broker.
+  invert = true;
+#endif
+  if (invert)
+    out = full - out;
+
+#ifdef ARDUINO_ARCH_ESP32
+  return analogWrite(out);
+#else
+  ::analogWrite(_pin, (int)out);
+  return true;
+#endif
 }
 
 /*!
-    @brief  Writes a frequency to a PWM pin with a fixed duty cycle.
+    @brief  Writes a frequency to a PWM pin with a fixed duty cycle. On
+            ESP32, ledcWriteTone() reconfigures the pin's LEDC timer to 10
+            bits at freq, so _resolution and _frequency follow it: a duty
+            write after a tone then scales to the 10-bit timer, not the
+            Add's resolution (adafruit/Adafruit_Wippersnapper_Arduino#1190).
+            NOTE: LEDC pins attached with the same frequency and resolution
+            share a timer, so a tone retunes those too; their _resolution
+            isn't updated (the broker's tone and fixed-frequency pins attach
+            at different frequencies, so they don't share).
     @param  freq The desired frequency to write to the pin.
     @return The frequency that was written to the pin.
 */
@@ -160,6 +250,11 @@ uint32_t PWMHardware::writeTone(uint32_t freq) {
   uint32_t rc = 0;
 #ifdef ARDUINO_ARCH_ESP32
   rc = ledcWriteTone(_pin, freq);
+  // freq 0 only writes duty 0 and leaves the timer as it was
+  if (freq > 0 && rc > 0) {
+    _resolution = 10; // ledcWriteTone()'s fixed timer resolution
+    _frequency = rc;
+  }
 #else
   tone(_pin, freq);
   rc = freq;

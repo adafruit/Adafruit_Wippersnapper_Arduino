@@ -116,14 +116,12 @@ bool SleepController::handleSleepConfig(ws_sleep_SleepConfig *msg,
   } else {
     WS_DEBUG_PRINTLN("[sleep] WARNING: Unsupported sleep mode");
   }
-#ifdef WS_RP_SLEEP
-  // A refused config arms no wakeup source: stay awake rather than enter a
-  // sleep that fails at once (or never wakes), the error went to IO
+  // A failed config arms no wakeup source: stay awake rather than enter a
+  // sleep that fails at once or, in deep sleep, never wakes
   if (!res) {
-    WS_DEBUG_PRINTLN("[sleep] Sleep config refused, staying awake.");
+    WS_DEBUG_PRINTLN("[sleep] Sleep config failed, staying awake.");
     _sleep_enabled = false;
   }
-#endif
 
   WS_DEBUG_PRINTLN("[sleep] Sleep configuration complete.");
   WS_DEBUG_PRINT("Sleep Enabled: ");
@@ -518,10 +516,6 @@ bool SleepController::publishMsgGoodnight() {
     @brief  Enters the configured sleep mode.
 */
 void SleepController::StartSleep() {
-  // DEBUG: D13 OFF before sleep
-  pinMode(13, OUTPUT);
-  digitalWrite(13, LOW);
-
   // Set current time before entering sleep
   _sleep_hardware->SetSleepEnterTime();
 
@@ -694,7 +688,9 @@ void SleepController::HandleNetFSMFailure() {
     if (!_sleep_hardware->RegisterExt0Wakeup(
             ext0_pin, _sleep_hardware->GetEspSleepExt0Level(),
             _sleep_hardware->GetEspSleepExt0PullDirection())) {
-      WS_DEBUG_PRINTLN("[sleep] ERROR: Failed to re-arm ext0 wakeup");
+      // Sleeping now would never wake (deep) or return at once (light)
+      Ws->haltErrorV2(
+          "[sleep] ERROR: Failed to re-arm ext0 wakeup, rebooting soon...");
     }
 #endif
   } else {
@@ -710,7 +706,15 @@ void SleepController::HandleNetFSMFailure() {
     }
     // Configure sleep mode (sleep_enabled=true to re-enter sleep after FSM
     // failure)
-    handleSleepConfig(&msg_sleep_cfg, true);
+    if (!handleSleepConfig(&msg_sleep_cfg, true)) {
+      Ws->haltErrorV2(
+          "[sleep] ERROR: Failed to re-arm timer wakeup, rebooting soon...");
+    }
+  }
+  // The wake enable pin overrides sleep: stay awake, the caller retries
+  if (!_sleep_enabled) {
+    WS_DEBUG_PRINTLN("[sleep] Sleep disabled, retrying the connection awake");
+    return;
   }
   // Enter sleep mode
   StartSleep();

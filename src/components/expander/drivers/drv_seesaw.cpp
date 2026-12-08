@@ -94,9 +94,11 @@ uint8_t ExpanderSeesaw::getAdcResolution() { return _resolution; }
 /*!
     @brief  Writes an analog value (PWM waveform) to a pin on the Seesaw.
     @param  pin    The pin number to write to.
-    @param  value  The duty cycle value to write.
+    @param  value  The duty cycle, 0-65535. Sent at width 16, seesaw's
+                   native PWM range: the default width 8 would map(0-255 ->
+                   0-65535) it and wrap any value above 255.
 */
 void ExpanderSeesaw::analogWrite(uint8_t pin, uint16_t value) {
   if (_ss != nullptr)
-    _ss->analogWrite(pin, value);
+    _ss->analogWrite(pin, value, 16);
 }
