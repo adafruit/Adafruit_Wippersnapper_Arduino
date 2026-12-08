@@ -26,6 +26,11 @@
   1 ///< 4 drivers handled by PIO1, 4 drivers handled by PIO2
 #endif
 
+#define DS18X20_POR_TEMP_C                                                     \
+  85.0f ///< Power-on reset value of the temperature register (datasheet p.6)
+#define DS18X20_POR_MAX_READS                                                  \
+  3 ///< Max reads on the first poll before 85C is accepted as valid
+
 /*!
     @brief  Interface for interacting with the's DallasTemp
             and OneWire APIs.
@@ -56,6 +61,7 @@ private:
   DSTherm::Resolution _resolution; ///< Resolution of the DS18X20 sensor
   float _temp_c;                   ///< Temperature in Celsius
   float _temp_f;                   ///< Temperature in Fahrenheit
+  bool _is_first_read; ///< True until the first read clears the 85C POR value
   // From the PB model
   uint8_t
       _onewire_pin; ///< Pin utilized by the OneWire bus, used for addressing
