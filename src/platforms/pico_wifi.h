@@ -20,10 +20,10 @@
 #if defined(ARDUINO_RASPBERRY_PI_PICO_W) ||                                    \
     defined(ARDUINO_RASPBERRY_PI_PICO_2W) || defined(PICO_CYW43_SUPPORTED)
 
-// lwIP sends DHCP DISCOVERs at +0, 2, 6, 14 and 30 s. When the join is slow
-// (e.g. an AP still holding the board's association from before a reset) the
-// first four are lost, so wait long enough for the fifth's reply.
-#define PICO_CONNECT_TIMEOUT_MS 35000   /*!< Wait for an IP address (in ms) */
+// The WDT is fed throughout this wait, so it can be long. Busy or slow APs
+// can take 14-30 s to hand out a lease, and lwIP sends DHCP DISCOVERs at +0,
+// 2, 6, 14 and 30 s (the next at +62 s): allow for a reply to the fifth.
+#define PICO_CONNECT_TIMEOUT_MS 45000   /*!< Wait for an IP address (in ms) */
 #define PICO_CONNECT_RETRY_DELAY_MS 100 /*!< delay time between retries. */
 
 #include "wippersnapper.h"
@@ -594,8 +594,10 @@ protected:
 
     WiFi.mode(WIFI_STA);
     Ws->_wdt->feed();
-    // Bounds the join in beginNoBlock() and each DNS lookup, neither feeds
-    // the WDT: keep it well under the RP2040's ~8.4 s hardware WDT
+    // Not the DHCP wait (that's PICO_CONNECT_TIMEOUT_MS, WDT-fed). This only
+    // bounds the waits that can't feed the WDT: the CYW43 join retries inside
+    // beginNoBlock() and WiFi.hostByName(), so keep it well under the RP2040's
+    // ~8.4 s hardware WDT
     WiFi.setTimeout(5 * ONE_SECOND_IN_MS);
     Ws->_wdt->feed();
 
