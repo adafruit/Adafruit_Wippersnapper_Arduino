@@ -475,10 +475,6 @@ bool SleepController::publishMsgGoodnight() {
     @brief  Enters the configured sleep mode.
 */
 void SleepController::StartSleep() {
-  // DEBUG: D13 OFF before sleep
-  pinMode(13, OUTPUT);
-  digitalWrite(13, LOW);
-
   // Set current time before entering sleep
   _sleep_hardware->SetSleepEnterTime();
 
