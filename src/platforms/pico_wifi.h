@@ -519,9 +519,41 @@ protected:
   */
   bool joinAndWait(const char *ssid, const char *pass,
                    const uint8_t *bssid = NULL) {
+    WS_DEBUG_PRINT("[wifi] Joining ");
+    WS_DEBUG_PRINTVAR(ssid);
+    WS_DEBUG_PRINT(" via ");
+    printBssid(bssid);
+    WS_DEBUG_PRINTLN("");
+    uint32_t joinStart = millis();
     Ws->_wdt->feed();
     int beginResult = WiFi.beginNoBlock(ssid, pass, bssid);
-    return waitForConnection(beginResult);
+    bool connected = waitForConnection(beginResult);
+    WS_DEBUG_PRINT(connected ? "[wifi] Got an IP address after "
+                             : "[wifi] No IP address after ");
+    WS_DEBUG_PRINTVAR(millis() - joinStart);
+    WS_DEBUG_PRINT(" ms, RSSI ");
+    WS_DEBUG_PRINTLNVAR(connected ? WiFi.RSSI() : 0);
+    return connected;
+  }
+
+  /*!
+  @brief  Prints an access point's BSSID to the debug output.
+  @param  bssid
+          The BSSID (6 bytes), NULL for "any access point".
+  */
+  void printBssid(const uint8_t *bssid) {
+#ifdef WS_DEBUG
+    if (bssid == NULL) {
+      WS_DEBUG_PRINT("any access point");
+      return;
+    }
+    char buf[18];
+    snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", bssid[0],
+             bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
+    WS_DEBUG_PRINTVAR(buf);
+#else
+    (void)bssid;
+#endif
   }
 
   /*!
@@ -537,6 +569,7 @@ protected:
       int8_t cred;      ///< 0 default network, k _multiNetworksV2[k-1]
       int32_t rssi;     ///< Signal strength
       uint8_t bssid[6]; ///< Access point MAC address
+      uint8_t channel;  ///< WiFi channel
     } aps[8];           // strongest first
     const int maxAps = sizeof(aps) / sizeof(aps[0]);
     int nAps = 0;
@@ -569,6 +602,22 @@ protected:
       aps[pos].cred = cred;
       aps[pos].rssi = rssi;
       WiFi.BSSID(i, aps[pos].bssid);
+      aps[pos].channel = WiFi.channel(i);
+    }
+
+    WS_DEBUG_PRINT("[wifi] Configured access points in range: ");
+    WS_DEBUG_PRINTLNVAR(nAps);
+    for (int i = 0; i < nAps; i++) {
+      WS_DEBUG_PRINT("[wifi]   ");
+      printBssid(aps[i].bssid);
+      WS_DEBUG_PRINT(" ch ");
+      WS_DEBUG_PRINTVAR(aps[i].channel);
+      WS_DEBUG_PRINT(" RSSI ");
+      WS_DEBUG_PRINTVAR(aps[i].rssi);
+      WS_DEBUG_PRINT(" ");
+      WS_DEBUG_PRINTLNVAR((aps[i].cred == 0)
+                              ? _ssid
+                              : Ws->_multiNetworksV2[aps[i].cred - 1].ssid);
     }
 
     for (int i = 0; i < nAps; i++) {
