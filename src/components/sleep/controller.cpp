@@ -304,8 +304,23 @@ bool SleepController::ConfigureSleep(const ws_sleep_SleepConfig *msg) {
       WS_DEBUG_PRINTLN("[sleep] ERROR: Failed to set timer wakeup");
     }
 #elif defined(WS_RP_SLEEP)
+    // A pin wake configured with the timer: wake on whichever comes first
+    int rp_pin = -1;
+    bool rp_level = false;
+    ws_digital_Direction rp_pull = ws_digital_Direction_D_INPUT;
+    if (_sleep_model->HasExt0()) {
+      const ws_sleep_Ext0Config *ext0 = _sleep_model->GetExt0Config();
+      // Publishes a component error if the pin can't be used
+      if (!getExt0PinPullDirection(ext0->pin, &rp_pull)) {
+        return false;
+      }
+      rp_pin = (int)WsPinNameToNum(ext0->pin);
+      rp_level = ext0->level;
+      WS_DEBUG_PRINT("[sleep] Pin wakeup also set on pin ");
+      WS_DEBUG_PRINTLNVAR(ext0->pin);
+    }
     const char *err = _sleep_hardware->RegisterRpWakeup(
-        msg->timer.duration * 1000UL, -1, false, ws_digital_Direction_D_INPUT);
+        msg->timer.duration * 1000UL, rp_pin, rp_level, rp_pull);
     rc = (err == nullptr);
     if (!rc) {
       WS_DEBUG_PRINT("[sleep] ERROR: Timer wakeup refused: ");
