@@ -61,6 +61,17 @@ const ws_display_Descriptor *DisplayHardware::getDescriptor() {
 const char *DisplayHardware::getName() { return _name; }
 
 /*!
+    @brief  Whether a display should show its status bar. The bar shows by
+            default; only DisplayProperties.hide_status_bar = true hides it
+            (absent or false shows it).
+    @param  props  The display properties from the Add message.
+    @return True to show the status bar.
+*/
+static bool showStatusBar(const ws_display_DisplayProperties &props) {
+  return !(props.has_hide_status_bar && props.hide_status_bar);
+}
+
+/*!
     @brief  Parses a "D<n>" pin string into an integer pin number.
     @param  pinStr  Null-terminated pin string (e.g. "D5"), or nullptr for
                     an optional pin that is not set.
@@ -211,6 +222,7 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
   if (config->text_size > 0) {
     _drvDisp->setTextSize(config->text_size);
   }
+  _drvDisp->setStatusBar(showStatusBar(*config));
 
   if (!_drvDisp->begin()) {
     WS_DEBUG_PRINTLN("[display] ERROR: Failed to begin TFT driver!");
@@ -481,6 +493,8 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
   _drvDisp->setHeight(config->properties.height);
   if (config->properties.text_size > 0)
     _drvDisp->setTextSize(config->properties.text_size);
+  // An absent properties message decodes as zeros: the bar shows
+  _drvDisp->setStatusBar(showStatusBar(config->properties));
 
   if (!_drvDisp->begin(epd_mode)) {
     WS_DEBUG_PRINTLN("[display] ERROR: Failed to begin EPD driver!");
@@ -544,6 +558,7 @@ bool DisplayHardware::beginTtlRgb666(ws_display_Add *msg) {
   _drvDisp->setRotation(config->rotation);
   if (config->text_size > 0)
     _drvDisp->setTextSize(config->text_size);
+  _drvDisp->setStatusBar(showStatusBar(*config));
 
   if (!_drvDisp->begin()) {
     WS_DEBUG_PRINTLN("[display] ERROR: Failed to begin RGB666 driver!");
@@ -683,6 +698,7 @@ bool DisplayHardware::beginI8080(ws_display_Add *msg) {
   _drvDisp->setRotation(config->rotation);
   if (config->text_size > 0)
     _drvDisp->setTextSize(config->text_size);
+  _drvDisp->setStatusBar(showStatusBar(*config));
 
   if (!_drvDisp->begin()) {
     WS_DEBUG_PRINTLN("[display] ERROR: Failed to begin i8080 driver!");
@@ -779,6 +795,7 @@ bool DisplayHardware::beginI2cDisplay(ws_display_Add *msg) {
     WS_DEBUG_PRINTLNVAR(cfg->height);
     drv->ConfigureSSD1306(cfg->width, cfg->height,
                           cfg->text_size > 0 ? cfg->text_size : 1);
+    drv->setStatusBar(showStatusBar(*cfg));
   } else if (config == ws_display_Add_config_char_lcd_tag) {
     ws_display_CharLcdConfig *cfg = &msg->config.config_char_lcd;
     drv->ConfigureCharLcd(cfg->rows, cfg->columns, true);

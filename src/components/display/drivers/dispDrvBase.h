@@ -112,9 +112,10 @@ public:
   virtual void setTextSize(uint8_t s) { _text_sz = s; }
 
   /*!
-      @brief  Enables or disables the status bar (DisplayProperties.status_bar,
-              true when absent). When disabled, drivers draw no status bar
-              and write messages from the very top of the panel.
+      @brief  Enables or disables the status bar. Shown unless the Add sets
+              DisplayProperties.hide_status_bar = true (absent or false shows
+              it). When disabled, drivers draw no status bar and write
+              messages from the very top of the panel.
       @param  enabled  True to reserve and draw a status bar.
   */
   void setStatusBar(bool enabled) { _status_bar = enabled; }
