@@ -618,7 +618,9 @@ void SleepHardware::RadioOn() {
 /*!
     @brief  Enters the stored sleep mode with the wakeup source armed by
             RegisterRpWakeup(), powering the WiFi chip off first. A deep
-            sleep persists the sleep state, drops USB and reboots on wake.
+            sleep persists the sleep state, drops USB and reboots on wake. A
+            pin wake light sleep disconnects USB from the host and reconnects
+            it on wake.
             SleepyDog stops a watchdog started with Watchdog.enable() for the
             sleep and re-arms it after a light sleep; a deep sleep wakes with
             it off.
@@ -676,12 +678,29 @@ int SleepHardware::StartRpSleep() {
     delay(10); // let the reconnect settle before using the port again
 #endif
   } else {
-    // Light sleep keeps USB while a host uses it, no detach needed
+    // A timed light sleep keeps the clocks and USB running (tested on a Pico
+    // W). A pin wake stops the clocks: USB stays attached but goes silent and
+    // the host fails the port (Windows after ~40 s), so disconnect from the
+    // host first and reconnect once awake, as deep sleep does.
+#ifdef USE_TINYUSB
+    bool usb_detached = false;
+    if (rp_wake_pin >= 0 && TinyUSBDevice.mounted()) {
+      TinyUSBDevice.detach();
+      delay(5); // let the host see the disconnect before the clocks stop
+      usb_detached = true;
+    }
+#endif
     if (rp_wake_pin >= 0) {
       rc = Watchdog.lightSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull);
     } else {
       rc = Watchdog.lightSleep(rp_wake_ms);
     }
+#ifdef USE_TINYUSB
+    if (usb_detached) {
+      TinyUSBDevice.attach();
+      delay(10); // let the reconnect settle before using the port again
+    }
+#endif
   }
   return rc;
 }
