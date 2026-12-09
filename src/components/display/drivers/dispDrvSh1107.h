@@ -45,9 +45,11 @@ public:
 
   ~dispDrvSh1107() {
     if (_display != nullptr) {
-      _display->clearDisplay();
-      _display->display();
-      _display->oled_command(SH110X_DISPLAYOFF);
+      if (!_skip_shutdown) {
+        _display->clearDisplay();
+        _display->display();
+        _display->oled_command(SH110X_DISPLAYOFF);
+      }
       delete _display;
       _display = nullptr;
     }

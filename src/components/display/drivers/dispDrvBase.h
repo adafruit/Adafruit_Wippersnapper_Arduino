@@ -123,6 +123,14 @@ public:
     _bl_active_low = active_low;
   }
 
+  /*!
+      @brief  Skips the panel shutdown (blank, display off, backlight off)
+              in the destructor. Used when a new display has already taken
+              over the same panel, so deleting this driver must not turn it
+              off again.
+  */
+  void skipShutdownOnDelete() { _skip_shutdown = true; }
+
   /*! @brief Shows the display splash screen, if supported. */
   virtual void showSplash() {}
   /*!
@@ -208,6 +216,7 @@ protected:
   int16_t _pin_busy = -1;      ///< Busy pin (EPD only)
   int16_t _pin_bl = -1;        ///< Backlight pin (-1 = not set)
   bool _bl_active_low = false; ///< True if the backlight is active-low
+  bool _skip_shutdown = false; ///< True to leave the panel on when deleted
   uint8_t _text_sz = 1;        ///< Text size multiplier
   int16_t _width;              ///< Display width
   int16_t _height;             ///< Display height

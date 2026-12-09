@@ -298,15 +298,15 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
 
   // Remove and Write identify a display by its interface descriptor, so a
   // display already on the same interface (SPI CS pin / I2C address) is
-  // replaced. Identical components on other pins or addresses stay.
-  if (removeExistingDisplay(&msg->descriptor)) {
-    WS_DEBUG_PRINT("[display] Replaced existing display on the same "
-                   "interface as '");
-    WS_DEBUG_PRINTVAR(msg->name);
-    WS_DEBUG_PRINTLN("'");
-  }
+  // replaced. Identical components on other pins or addresses stay. The old
+  // display is kept until the new one has begun, so a rejected Add leaves it
+  // in place.
+  // TODO: RGB666/i8080 (WS_DISPLAY_PARALLEL_INTERFACES) may not be able to
+  // claim the panel bus while the old display still holds it; revisit this
+  // order when those paths are re-enabled.
+  int8_t existingIdx = findDisplayIndexByDescriptor(&msg->descriptor);
 
-  if (_num_displays >= MAX_DISPLAYS) {
+  if (existingIdx < 0 && _num_displays >= MAX_DISPLAYS) {
     WS_DEBUG_PRINTLN("[display] ERROR: Maximum number of displays reached!");
     PublishDisplayComponentError(
         msg->descriptor, "Failed to add. Maximum number of displays reached");
@@ -324,17 +324,33 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
     return false;
   }
 
+  if (existingIdx >= 0) {
+    // The new display has taken over the panel: delete the old one without
+    // its shutdown (blank, display off, backlight off), before the splash.
+    WS_DEBUG_PRINT("[display] Replacing existing display on the same "
+                   "interface as '");
+    WS_DEBUG_PRINTVAR(msg->name);
+    WS_DEBUG_PRINTLN("'");
+    _displays[existingIdx]->skipShutdownOnDelete();
+    delete _displays[existingIdx];
+    _displays[existingIdx] = hw;
+  } else {
+    _displays[_num_displays] = hw;
+    _num_displays++;
+  }
+
   // Show splash screen and status bar
   hw->initialise(Ws->_configV2.aio_user);
 
-  _displays[_num_displays] = hw;
-  _num_displays++;
-
   // Handle optional initial write. It targets the display being added and
-  // usually carries no descriptor, so it goes straight to that display.
-  if (msg->has_write) {
+  // usually carries no descriptor, so it goes straight to that display. An
+  // Add.write with no content is skipped rather than reported as invalid.
+  if (msg->has_write &&
+      msg->write.which_content == ws_display_Write_message_tag) {
     WS_DEBUG_PRINTLN("[display] Processing initial write...");
     hw->write(&msg->write);
+  } else if (msg->has_write) {
+    WS_DEBUG_PRINTLN("[display] Initial write has no content, skipped");
   }
 
   WS_DEBUG_PRINT("[display] Display added successfully: ");

@@ -342,9 +342,10 @@
 #define STATUS_DOTSTAR_NUM 1          ///< Number of DotStar LEDs
 #define STATUS_DOTSTAR_COLOR_ORDER DOTSTAR_BGR ///< DotStar Color Order
 #define BOOT_BUTTON 28                         ///< Normalized boot button pin
-/// On-board ST7735 backlight (GPIO0, "LCD Backlight"), active-low: driven LOW
-/// = on. The display Add carries no backlight since Wippersnapper_Protobuf#247.
-#define TFT_BACKLIGHT_INVERTED 0
+// On-board ST7735 backlight (GPIO0, "LCD Backlight"), active-low: driven LOW
+// = on. The display Add carries no backlight since Wippersnapper_Protobuf#247.
+#define TFT_BACKLIGHT_PIN 0      ///< On-board TFT backlight pin (GPIO0)
+#define TFT_BACKLIGHT_ACTIVE_LOW ///< TFT backlight is on when driven LOW
 #ifdef BOARD_HAS_PSRAM
 #define USE_PSRAM ///< Board has PSRAM, use it for dynamic memory allocation
 #endif

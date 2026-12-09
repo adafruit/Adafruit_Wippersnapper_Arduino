@@ -30,6 +30,16 @@ DisplayHardware::~DisplayHardware() {
 }
 
 /*!
+    @brief  Leaves the panel as it is when this display is deleted (no
+            blank, display off or backlight off). Called on the display
+            being replaced once its replacement has begun on the same panel.
+*/
+void DisplayHardware::skipShutdownOnDelete() {
+  if (_drvDisp)
+    _drvDisp->skipShutdownOnDelete();
+}
+
+/*!
     @brief  Gets the stored Display Add message for this display instance.
     @return The Display Add message struct.
 */
@@ -185,9 +195,14 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
   _drvDisp->setBacklightPin(TFT_BACKLITE);
 #elif defined(TFT_BACKLIGHT)
   _drvDisp->setBacklightPin(TFT_BACKLIGHT);
-#elif defined(TFT_BACKLIGHT_INVERTED)
-  // Active-low backlight (e.g. LilyGO T-Dongle C5 drives LCD_BL LOW = on)
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT_INVERTED, true);
+#elif defined(TFT_BACKLIGHT_PIN)
+  // Backlight pin from ws_boards.h, optionally active-low (e.g. the LilyGO
+  // T-Dongle C5 drives LCD_BL LOW = on)
+#if defined(TFT_BACKLIGHT_ACTIVE_LOW)
+  _drvDisp->setBacklightPin(TFT_BACKLIGHT_PIN, true);
+#else
+  _drvDisp->setBacklightPin(TFT_BACKLIGHT_PIN);
+#endif
 #endif
 
   _drvDisp->setWidth(config->width);
