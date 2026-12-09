@@ -704,7 +704,13 @@ int SleepHardware::StartRpSleep() {
 #ifdef USE_TINYUSB
     if (usb_detached) {
       TinyUSBDevice.attach();
-      delay(10); // let the reconnect settle before using the port again
+      // The host takes a moment to enumerate the port again and a terminal
+      // to reopen it: wait (2 s at most) so the wake logs aren't lost
+      uint32_t start = millis();
+      while (!(TinyUSBDevice.mounted() && Serial) && millis() - start < 2000) {
+        Ws->_wdt->feed();
+        delay(10);
+      }
     }
 #endif
   }
