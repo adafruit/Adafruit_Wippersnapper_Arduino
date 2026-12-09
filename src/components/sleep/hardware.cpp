@@ -500,9 +500,10 @@ ws_digital_Direction SleepHardware::GetEspSleepExt0PullDirection() {
             (Watchdog.sleepCapabilities()) in the current sleep mode, and
             stores it for StartRpSleep().
     @param  timer_ms
-            Timer wake after this many ms, used when pin is -1.
+            Timer wake after this many ms, 0 = none. With a pin too, it
+            wakes on whichever comes first.
     @param  pin
-            GPIO number to wake on, -1 for a timer wake.
+            GPIO number to wake on, -1 = none.
     @param  pin_level
             Level the wake pin changes to (True = HIGH, False = LOW). Armed
             as an edge (RISING / FALLING): a level wake with the pin already
@@ -517,11 +518,14 @@ SleepHardware::RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
                                 ws_digital_Direction pull_direction) {
   const bool deep = GetSleepMode() == ws_sleep_SleepMode_S_DEEP;
   const bool use_pin = pin >= 0;
-  uint32_t need = SLEEPYDOG_CAP_LIGHT_TIMER;
-  if (deep) {
-    need = use_pin ? SLEEPYDOG_CAP_DEEP_PIN : SLEEPYDOG_CAP_DEEP_TIMER;
+  const bool use_timer = timer_ms > 0;
+  uint32_t need;
+  if (use_pin && use_timer) {
+    need = deep ? SLEEPYDOG_CAP_DEEP_PIN_TIMER : SLEEPYDOG_CAP_LIGHT_PIN_TIMER;
   } else if (use_pin) {
-    need = SLEEPYDOG_CAP_LIGHT_PIN;
+    need = deep ? SLEEPYDOG_CAP_DEEP_PIN : SLEEPYDOG_CAP_LIGHT_PIN;
+  } else {
+    need = deep ? SLEEPYDOG_CAP_DEEP_TIMER : SLEEPYDOG_CAP_LIGHT_TIMER;
   }
   const uint32_t caps = Watchdog.sleepCapabilities();
   if (caps == 0) {
@@ -529,13 +533,13 @@ SleepHardware::RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
            "newer (6.5.0 for TinyUSB host builds), without FreeRTOS";
   }
   if ((caps & need) == 0) {
-    if (deep && !use_pin) {
+    if (deep && use_timer) {
       return "Deep sleep can not wake on a timer on this board (RP2040 deep "
              "sleep wakes on a pin only), use light sleep or a pin wake";
     }
     return "This sleep mode can not wake on this source on this board";
   }
-  if (!use_pin && timer_ms == 0) {
+  if (!use_pin && !use_timer) {
     return "Sleep timer duration must be at least 1 second";
   }
 
@@ -555,7 +559,7 @@ SleepHardware::RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
   }
 #endif
 
-  rp_wake_ms = use_pin ? 0 : timer_ms;
+  rp_wake_ms = timer_ms;
   rp_wake_pin = use_pin ? pin : -1;
   rp_wake_mode = pin_level ? RISING : FALLING;
   rp_wake_pull = pull;
@@ -563,9 +567,9 @@ SleepHardware::RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
 }
 
 /*!
-    @brief  Returns whether the armed wakeup source (RegisterRpWakeup()) is a
-            pin.
-    @return True for a pin wakeup, False for a timer wakeup.
+    @brief  Returns whether a pin wakeup is armed (RegisterRpWakeup()), on
+            its own or with the timer.
+    @return True if a pin wakeup is armed, False for a timer wakeup only.
 */
 bool SleepHardware::HasRpWakePin() { return rp_wake_pin >= 0; }
 
@@ -668,7 +672,8 @@ int SleepHardware::StartRpSleep() {
 #endif
     delay(5); // let USB and the host settle, as SleepyDog advises
     if (rp_wake_pin >= 0) {
-      rc = Watchdog.deepSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull);
+      rc = Watchdog.deepSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull,
+                                      rp_wake_ms);
     } else {
       rc = Watchdog.deepSleep(rp_wake_ms);
     }
@@ -691,7 +696,8 @@ int SleepHardware::StartRpSleep() {
     }
 #endif
     if (rp_wake_pin >= 0) {
-      rc = Watchdog.lightSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull);
+      rc = Watchdog.lightSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull,
+                                       rp_wake_ms);
     } else {
       rc = Watchdog.lightSleep(rp_wake_ms);
     }
