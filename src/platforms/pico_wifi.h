@@ -20,9 +20,9 @@
 #if defined(ARDUINO_RASPBERRY_PI_PICO_W) ||                                    \
     defined(ARDUINO_RASPBERRY_PI_PICO_2W) || defined(PICO_CYW43_SUPPORTED)
 
-// The WDT is fed throughout this wait, so it can be long. Busy or slow APs
-// can take 14-30 s to hand out a lease, and lwIP sends DHCP DISCOVERs at +0,
-// 2, 6, 14 and 30 s (the next at +62 s): allow for a reply to the fifth.
+// The WDT is fed throughout this wait, so it can be long: busy or slow APs
+// can take 14-30 s to hand out a lease. joinAndWait() joins again when the
+// link is up but no address arrives within 20 s, until this runs out.
 #define PICO_CONNECT_TIMEOUT_MS 45000   /*!< Wait for an IP address (in ms) */
 #define PICO_CONNECT_RETRY_DELAY_MS 100 /*!< delay time between retries. */
 
@@ -449,22 +449,25 @@ protected:
           out at ~8.4 s/~16.8 s whatever WS_TIMEOUT_WDT asks for.
   @param  beginResult
           The value WiFi.beginNoBlock() returned.
-  @return True once connected, False if the join failed, the link dropped
-          or no address arrived within PICO_CONNECT_TIMEOUT_MS.
+  @param  timeoutMs
+          How long to wait for the address.
+  @return 1 once connected, 0 if no address arrived within timeoutMs while
+          the link stayed up, -1 if the join failed, the link dropped or
+          the interface stopped.
   */
-  bool waitForConnection(int beginResult) {
+  int waitForConnection(int beginResult, uint32_t timeoutMs) {
     Ws->_wdt->feed();
     // beginNoBlock() returns WL_IDLE_STATUS when the join failed
     if (beginResult != WL_CONNECTED && beginResult != WL_DISCONNECTED)
-      return false;
+      return -1;
     uint32_t waitStart = millis();
     uint32_t linkLostAt = 0;
-    while (millis() - waitStart < PICO_CONNECT_TIMEOUT_MS) {
+    while (millis() - waitStart < timeoutMs) {
       int status = WiFi.status();
       if (status == WL_CONNECTED)
-        return true;
+        return 1;
       if (status != WL_DISCONNECTED)
-        return false; // the interface stopped
+        return -1; // the interface stopped
 #if defined(PICO_CYW43_SUPPORTED)
       // Don't wait out DHCP if the join was lost
       if (cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) !=
@@ -472,14 +475,14 @@ protected:
         if (linkLostAt == 0)
           linkLostAt = millis() | 1;
         else if (millis() - linkLostAt > ONE_SECOND_IN_MS)
-          return false;
+          return -1;
       } else {
         linkLostAt = 0;
       }
 #endif
       WS_DELAY_WITH_WDT(PICO_CONNECT_RETRY_DELAY_MS);
     }
-    return false;
+    return 0;
   }
 
   /*!
@@ -513,6 +516,10 @@ protected:
           The network's SSID.
   @param  pass
           The network's password, NULL for an open network.
+  @note   If the link is up but no address arrives within 20 s, joins
+          again: on a bench router a stuck connect that waited 45 s got an
+          address 3-5 s after a fresh join. Gives up after
+          PICO_CONNECT_TIMEOUT_MS in all, or at once if the join fails.
   @param  bssid
           The access point to join, NULL for any with this SSID.
   @return True once connected, False otherwise.
@@ -524,10 +531,28 @@ protected:
     WS_DEBUG_PRINT(" via ");
     printBssid(bssid);
     WS_DEBUG_PRINTLN("");
+    // Join again when the link is up but no address arrives in this long
+    const uint32_t rejoinAfterMs = 20 * ONE_SECOND_IN_MS;
     uint32_t joinStart = millis();
-    Ws->_wdt->feed();
-    int beginResult = WiFi.beginNoBlock(ssid, pass, bssid);
-    bool connected = waitForConnection(beginResult);
+    int result = 0;
+    bool firstJoin = true;
+    while (result == 0) {
+      uint32_t elapsed = millis() - joinStart;
+      if (elapsed >= PICO_CONNECT_TIMEOUT_MS)
+        break;
+      if (!firstJoin) {
+        WS_DEBUG_PRINT("[wifi] No IP address after ");
+        WS_DEBUG_PRINTVAR(elapsed);
+        WS_DEBUG_PRINTLN(" ms, joining again");
+      }
+      firstJoin = false;
+      uint32_t left = PICO_CONNECT_TIMEOUT_MS - elapsed;
+      Ws->_wdt->feed();
+      int beginResult = WiFi.beginNoBlock(ssid, pass, bssid);
+      result = waitForConnection(beginResult,
+                                 left < rejoinAfterMs ? left : rejoinAfterMs);
+    }
+    bool connected = (result == 1);
     WS_DEBUG_PRINT(connected ? "[wifi] Got an IP address after "
                              : "[wifi] No IP address after ");
     WS_DEBUG_PRINTVAR(millis() - joinStart);
