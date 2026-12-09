@@ -40,7 +40,6 @@ void DisplayController::RemoveAll() {
     @return True if the message was successfully routed, False otherwise.
 */
 bool DisplayController::Router(pb_istream_t *stream) {
-  // B2D envelope carries the display name as a callback field
   ws_display_B2D b2d = ws_display_B2D_init_zero;
   if (!ws_pb_decode(stream, ws_display_B2D_fields, &b2d)) {
     WS_DEBUG_PRINTLN("[display] ERROR: Unable to decode Display B2D envelope");
@@ -64,9 +63,11 @@ bool DisplayController::Router(pb_istream_t *stream) {
     // removing anything if there is no Add to replace it with.
     auto &m = b2d.payload.modify;
     if (!m.has_add) {
-      Ws->error_handler->publishComponentError(
-          m.has_remove ? m.remove.name : "",
-          "Modify requires an Add, nothing was removed");
+      const char *err = "Modify requires an Add, nothing was removed";
+      if (m.has_remove && m.remove.has_descriptor)
+        PublishDisplayComponentError(m.remove.descriptor, err);
+      else
+        Ws->error_handler->publishComponentError("", err);
       return false;
     }
     if (m.has_remove) {
@@ -83,6 +84,72 @@ bool DisplayController::Router(pb_istream_t *stream) {
 }
 
 /*!
+    @brief  Checks whether two interface descriptors identify the same
+            display: the SPI chip-select pin, or the full I2C address
+            (bus pins, address, mux address and channel).
+    @param  a  First interface descriptor.
+    @param  b  Second interface descriptor.
+    @return True if both descriptors identify the same display.
+*/
+static bool sameDisplayDescriptor(const ws_display_Descriptor *a,
+                                  const ws_display_Descriptor *b) {
+  if (!a || !b || a->which_descriptor != b->which_descriptor)
+    return false;
+  switch (a->which_descriptor) {
+  case ws_display_Descriptor_spi_tag: {
+    const ws_spi_Descriptor *sa = &a->descriptor.spi.spi;
+    const ws_spi_Descriptor *sb = &b->descriptor.spi.spi;
+    // ws.spi.Descriptor has no bus number since Wippersnapper_Protobuf#247,
+    // a display on the shared SPI bus is identified by its CS pin
+    if (sa->has_pin_cs != sb->has_pin_cs)
+      return false;
+    return !sa->has_pin_cs || strcmp(sa->pin_cs, sb->pin_cs) == 0;
+  }
+  case ws_display_Descriptor_i2c_tag:
+    return a->descriptor.i2c.address == b->descriptor.i2c.address &&
+           strcmp(a->descriptor.i2c.address_space.pin_scl,
+                  b->descriptor.i2c.address_space.pin_scl) == 0 &&
+           strcmp(a->descriptor.i2c.address_space.pin_sda,
+                  b->descriptor.i2c.address_space.pin_sda) == 0 &&
+           a->descriptor.i2c.address_space.mux_address ==
+               b->descriptor.i2c.address_space.mux_address &&
+           a->descriptor.i2c.address_space.mux_channel ==
+               b->descriptor.i2c.address_space.mux_channel;
+  default:
+    return false;
+  }
+}
+
+/*!
+    @brief  Copies only the fields of an interface descriptor that identify
+            a display (the ones sameDisplayDescriptor() compares): the SPI
+            CS pin, or the whole I2C descriptor. Used as the display's
+            checkin Remove key, so a changed non-identifying pin (e.g. the
+            reset pin) replaces the display instead of adding a second one.
+    @param  desc  The full interface descriptor from a display Add.
+    @return The identity-only descriptor.
+*/
+ws_display_Descriptor
+DisplayController::identityDescriptor(const ws_display_Descriptor &desc) {
+  ws_display_Descriptor id = ws_display_Descriptor_init_zero;
+  id.which_descriptor = desc.which_descriptor;
+  switch (desc.which_descriptor) {
+  case ws_display_Descriptor_spi_tag:
+    id.descriptor.spi.has_spi = true;
+    id.descriptor.spi.spi.has_pin_cs = desc.descriptor.spi.spi.has_pin_cs;
+    strncpy(id.descriptor.spi.spi.pin_cs, desc.descriptor.spi.spi.pin_cs,
+            sizeof(id.descriptor.spi.spi.pin_cs) - 1);
+    break;
+  case ws_display_Descriptor_i2c_tag:
+    id.descriptor.i2c = desc.descriptor.i2c;
+    break;
+  default:
+    break;
+  }
+  return id;
+}
+
+/*!
     @brief  Resolves component-name based driver/mode defaults for EPD displays.
             Called before passing the Add message to hardware so that the
             controller owns the "what driver" decision and hardware just inits.
@@ -91,9 +158,8 @@ bool DisplayController::Router(pb_istream_t *stream) {
     @return True if defaults were resolved, False otherwise.
 */
 static bool resolveEpdDefaults(ws_display_Add *msg, const char *name) {
-  if (!msg->has_interface_type ||
-      msg->interface_type.which_descriptor !=
-          ws_display_InterfaceDescriptor_spi_epd_tag)
+  if (!msg->has_descriptor ||
+      msg->descriptor.which_descriptor != ws_display_Descriptor_spi_tag)
     return false;
   if (msg->which_config != ws_display_Add_config_epd_tag)
     return false;
@@ -145,6 +211,7 @@ static bool resolveEpdDefaults(ws_display_Add *msg, const char *name) {
   return false;
 }
 
+#if WS_DISPLAY_PARALLEL_INTERFACES
 /*!
     @brief  Resolves component-name based driver/panel defaults for RGB666
             dotclock displays (Qualia).
@@ -153,9 +220,8 @@ static bool resolveEpdDefaults(ws_display_Add *msg, const char *name) {
     @return True if defaults were resolved, False otherwise.
 */
 static bool resolveRgb666Defaults(ws_display_Add *msg, const char *name) {
-  if (!msg->has_interface_type ||
-      msg->interface_type.which_descriptor !=
-          ws_display_InterfaceDescriptor_ttl_rgb666_tag)
+  if (!msg->has_descriptor ||
+      msg->descriptor.which_descriptor != ws_display_Descriptor_ttl_rgb666_tag)
     return false;
   if (msg->which_config != ws_display_Add_config_display_tag)
     return false;
@@ -190,6 +256,7 @@ static bool resolveRgb666Defaults(ws_display_Add *msg, const char *name) {
   WS_DEBUG_PRINTLN("'");
   return false;
 }
+#endif // WS_DISPLAY_PARALLEL_INTERFACES
 
 /*!
     @brief  Handles a request to add or replace a display.
@@ -207,22 +274,34 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
 
   bool foundDefaults = false;
   // Resolve component-name defaults before passing to hardware
-  if (msg->type == ws_display_DisplayClass_DISPLAY_CLASS_EPD) {
+  if (msg->type == ws_display_DisplayClass_DC_EPD) {
     foundDefaults = resolveEpdDefaults(msg, msg->name);
-  } else if (msg->type == ws_display_DisplayClass_DISPLAY_CLASS_TFT &&
-             (msg->has_interface_type &&
-              msg->interface_type.which_descriptor ==
-                  ws_display_InterfaceDescriptor_ttl_rgb666_tag)) {
+  }
+#if WS_DISPLAY_PARALLEL_INTERFACES
+  else if (msg->type == ws_display_DisplayClass_DC_TFT &&
+           (msg->has_descriptor && msg->descriptor.which_descriptor ==
+                                       ws_display_Descriptor_ttl_rgb666_tag)) {
     foundDefaults = resolveRgb666Defaults(msg, msg->name);
   }
+#endif
   if (!foundDefaults) {
     // The resolve defaults funcs are not mandatory (come in proto)
     WS_DEBUG_PRINTLN("[display] No defaults resolved for this display");
   }
 
-  // If display with same name exists, remove it first to allow replacement
-  if (removeExistingDisplayByName(msg->name)) {
-    WS_DEBUG_PRINT("[display] Replaced existing display with same name '");
+  if (!msg->has_descriptor) {
+    WS_DEBUG_PRINTLN("[display] ERROR: Add request has no descriptor!");
+    Ws->error_handler->publishComponentError(
+        "", "Display add request has no interface descriptor");
+    return false;
+  }
+
+  // Remove and Write identify a display by its interface descriptor, so a
+  // display already on the same interface (SPI CS pin / I2C address) is
+  // replaced. Identical components on other pins or addresses stay.
+  if (removeExistingDisplay(&msg->descriptor)) {
+    WS_DEBUG_PRINT("[display] Replaced existing display on the same "
+                   "interface as '");
     WS_DEBUG_PRINTVAR(msg->name);
     WS_DEBUG_PRINTLN("'");
   }
@@ -230,8 +309,7 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
   if (_num_displays >= MAX_DISPLAYS) {
     WS_DEBUG_PRINTLN("[display] ERROR: Maximum number of displays reached!");
     PublishDisplayComponentError(
-        msg->interface_type,
-        "Failed to add. Maximum number of displays reached");
+        msg->descriptor, "Failed to add. Maximum number of displays reached");
     return false;
   }
 
@@ -241,7 +319,7 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
     WS_DEBUG_PRINTLN("[display] ERROR: Failed to initialize display hardware!");
     delete hw;
     PublishDisplayComponentError(
-        msg->interface_type,
+        msg->descriptor,
         "Failed to initialize display hardware for add request");
     return false;
   }
@@ -252,10 +330,11 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
   _displays[_num_displays] = hw;
   _num_displays++;
 
-  // Handle optional initial write
+  // Handle optional initial write. It targets the display being added and
+  // usually carries no descriptor, so it goes straight to that display.
   if (msg->has_write) {
     WS_DEBUG_PRINTLN("[display] Processing initial write...");
-    Handle_Display_Write(&msg->write);
+    hw->write(&msg->write);
   }
 
   WS_DEBUG_PRINT("[display] Display added successfully: ");
@@ -270,31 +349,28 @@ bool DisplayController::Handle_Display_Add(ws_display_Add *msg) {
     @param  error The error message to publish.
 */
 void DisplayController::PublishDisplayComponentError(
-    ws_display_InterfaceDescriptor iface, const char *error) {
+    ws_display_Descriptor iface, const char *error) {
   switch (iface.which_descriptor) {
-  case ws_display_InterfaceDescriptor_spi_epd_tag:
-    Ws->error_handler->publishComponentError(iface.descriptor.spi_epd.spi,
-                                             error);
+  case ws_display_Descriptor_spi_tag:
+    Ws->error_handler->publishComponentError(iface.descriptor.spi.spi, error);
     break;
-  case ws_display_InterfaceDescriptor_spi_tft_tag:
-    Ws->error_handler->publishComponentError(iface.descriptor.spi_tft.spi,
-                                             error);
-    break;
-  case ws_display_InterfaceDescriptor_i2c_tag:
+  case ws_display_Descriptor_i2c_tag:
     Ws->error_handler->publishComponentError(iface.descriptor.i2c, error);
     break;
-  case ws_display_InterfaceDescriptor_ttl_rgb666_tag:
+#if WS_DISPLAY_PARALLEL_INTERFACES
+  case ws_display_Descriptor_ttl_rgb666_tag:
     Ws->error_handler->publishComponentError(iface.descriptor.ttl_rgb666.pin_b0,
                                              error);
     break;
-  case ws_display_InterfaceDescriptor_i8080_tag:
+  case ws_display_Descriptor_i8080_tag:
     Ws->error_handler->publishComponentError(iface.descriptor.i8080.pin_d0,
                                              error);
     break;
-  case ws_display_InterfaceDescriptor_dsi_tag:
+  case ws_display_Descriptor_dsi_tag:
     Ws->error_handler->publishComponentError(iface.descriptor.dsi.pin_rst,
                                              error);
     break;
+#endif
   default:
     WS_DEBUG_PRINTLN(
         "[display] WARNING: Unknown interface type in add request");
@@ -304,21 +380,15 @@ void DisplayController::PublishDisplayComponentError(
 }
 
 /*!
-    @brief  Removes an existing display with the same name as the new one being
-   added. This ensures that adding a display with a duplicate name will replace
+    @brief  Removes an existing display, identified by its interface
+            descriptor. Adding a display on an occupied interface replaces
             the old one instead of creating a conflict.
-    @param  name  The name of the display to remove.
-    @return True if a display was removed, False if no existing display had the
-   same name.
+    @param  desc  The interface descriptor of the display.
+    @return True if a display was removed, False if none matched.
 */
-bool DisplayController::removeExistingDisplayByName(const char *name) {
-  if (!name) {
-    WS_DEBUG_PRINTLN("[display] ERROR: Null display name provided for removal");
-    return false;
-  }
-
-  // If display with same name exists, remove it first
-  int8_t existingIdx = findDisplayIndexByName(name);
+bool DisplayController::removeExistingDisplay(
+    const ws_display_Descriptor *desc) {
+  int8_t existingIdx = findDisplayIndexByDescriptor(desc);
   if (existingIdx >= 0) {
     WS_DEBUG_PRINTLN("[display] Replacing existing display");
     delete _displays[existingIdx];
@@ -339,18 +409,18 @@ bool DisplayController::removeExistingDisplayByName(const char *name) {
     @return True if successful, False otherwise.
 */
 bool DisplayController::Handle_Display_Remove(ws_display_Remove *msg) {
-  WS_DEBUG_PRINT("[display] Removing display: ");
-  WS_DEBUG_PRINTLNVAR(msg->name);
-  bool did_remove = removeExistingDisplayByName(msg->name);
+  if (!msg || !msg->has_descriptor) {
+    WS_DEBUG_PRINTLN("[display] ERROR: Remove request has no descriptor!");
+    Ws->error_handler->publishComponentError(
+        "", "Display remove request has no interface descriptor");
+    return false;
+  }
+  WS_DEBUG_PRINTLN("[display] Removing display");
+  bool did_remove = removeExistingDisplay(&msg->descriptor);
   if (!did_remove) {
-    const char *error_msg = "Display not found for remove request";
     WS_DEBUG_PRINTLN("[display] WARNING: Display not found");
-    if (msg->has_descriptor) {
-      PublishDisplayComponentError(msg->descriptor, error_msg);
-    } else {
-      WS_DEBUG_PRINTLN("[display] WARNING: No descriptor in remove message to "
-                       "publish error against");
-    }
+    PublishDisplayComponentError(msg->descriptor,
+                                 "Display not found for remove request");
   }
   return did_remove;
 }
@@ -361,29 +431,23 @@ bool DisplayController::Handle_Display_Remove(ws_display_Remove *msg) {
     @return True if successful, False otherwise.
 */
 bool DisplayController::Handle_Display_Write(ws_display_Write *msg) {
-  if (!msg || !msg->name) {
-    WS_DEBUG_PRINTLN("[display] ERROR: Invalid display write request!");
+  if (!msg || !msg->has_descriptor) {
+    WS_DEBUG_PRINTLN("[display] ERROR: Write request has no descriptor!");
+    Ws->error_handler->publishComponentError(
+        "", "Display write request has no interface descriptor");
+    return false;
+  }
+
+  int8_t idx = findDisplayIndexByDescriptor(&msg->descriptor);
+  if (idx < 0) {
+    WS_DEBUG_PRINTLN("[display] ERROR: Display not found for write request!");
+    PublishDisplayComponentError(msg->descriptor,
+                                 "Display not found for write request");
     return false;
   }
 
   WS_DEBUG_PRINT("[display] Writing to display: ");
-  WS_DEBUG_PRINTLNVAR(msg->name);
-
-  int8_t idx = findDisplayIndexByName(msg->name);
-  if (idx < 0) {
-    WS_DEBUG_PRINT("[display] ERROR: Display (");
-    WS_DEBUG_PRINTVAR(msg->name);
-    WS_DEBUG_PRINTLN(") not found!");
-    if (msg->has_descriptor) {
-      PublishDisplayComponentError(msg->descriptor,
-                                   "Display not found for write request");
-    } else {
-      WS_DEBUG_PRINTLN("[display] WARNING: No descriptor in write message to "
-                       "publish error against");
-    }
-    return false;
-  }
-
+  WS_DEBUG_PRINTLNVAR(_displays[idx]->getName());
   return _displays[idx]->write(msg);
 }
 
@@ -411,17 +475,19 @@ void DisplayController::update(int32_t rssi, bool is_connected) {
 }
 
 /*!
-    @brief  Finds a display by name.
-    @param  name  The display name to search for.
+    @brief  Finds a display by its interface descriptor (SPI CS pin or I2C
+            address), so identical components on different pins are
+            distinct displays.
+    @param  desc  The interface descriptor to search for.
     @return Index of the display, or -1 if not found.
 */
-int8_t DisplayController::findDisplayIndexByName(const char *name) {
-  if (!name) {
-    WS_DEBUG_PRINTLN("[display] ERROR: Null display name provided for search");
+int8_t DisplayController::findDisplayIndexByDescriptor(
+    const ws_display_Descriptor *desc) {
+  if (!desc)
     return -1;
-  }
   for (uint8_t i = 0; i < _num_displays; i++) {
-    if (_displays[i] && strcmp(_displays[i]->getName(), name) == 0) {
+    if (_displays[i] &&
+        sameDisplayDescriptor(_displays[i]->getDescriptor(), desc)) {
       return i;
     }
   }

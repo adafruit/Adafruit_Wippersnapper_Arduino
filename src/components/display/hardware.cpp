@@ -36,6 +36,15 @@ DisplayHardware::~DisplayHardware() {
 ws_display_Add DisplayHardware::getAddMsg() { return _addMsg; }
 
 /*!
+    @brief  Gets the interface descriptor this display was added with. It
+            identifies the display for Remove and Write requests.
+    @return Pointer to the stored interface descriptor.
+*/
+const ws_display_Descriptor *DisplayHardware::getDescriptor() {
+  return &_addMsg.descriptor;
+}
+
+/*!
     @brief  Returns the name of this display instance.
     @return Pointer to the display's name string.
 */
@@ -43,8 +52,9 @@ const char *DisplayHardware::getName() { return _name; }
 
 /*!
     @brief  Parses a "D<n>" pin string into an integer pin number.
-    @param  pinStr  Null-terminated pin string (e.g. "D5").
-    @return The parsed pin number, or -1 if the input is invalid.
+    @param  pinStr  Null-terminated pin string (e.g. "D5"), or nullptr for
+                    an optional pin that is not set.
+    @return The parsed pin number, or -1 if the input is invalid or null.
 */
 int16_t DisplayHardware::parsePin(const char *pinStr) {
   if (!pinStr || strlen(pinStr) < 2 || pinStr[0] != 'D') {
@@ -63,7 +73,7 @@ bool DisplayHardware::begin(ws_display_Add *addMsg) {
   if (!addMsg) {
     WS_DEBUG_PRINTLN("[display] ERROR: Null add message!");
     return false;
-  } else if (!addMsg->has_interface_type) {
+  } else if (!addMsg->has_descriptor) {
     WS_DEBUG_PRINTLN(
         "[display] ERROR: No interface type specified in add message!");
     return false;
@@ -80,19 +90,26 @@ bool DisplayHardware::begin(ws_display_Add *addMsg) {
   WS_DEBUG_PRINT("[display] Panel: ");
   WS_DEBUG_PRINTLNVAR(addMsg->panel);
 
-  switch (addMsg->interface_type.which_descriptor) {
-  // DSI todo
-  case ws_display_InterfaceDescriptor_spi_tft_tag:
-    return beginSpiTft(addMsg);
-  case ws_display_InterfaceDescriptor_spi_epd_tag:
-    return beginSpiEpd(addMsg);
-  case ws_display_InterfaceDescriptor_ttl_rgb666_tag:
-    return beginTtlRgb666(addMsg);
-  case ws_display_InterfaceDescriptor_i8080_tag:
-    return beginI8080(addMsg);
-  case ws_display_InterfaceDescriptor_i2c_tag:
+  switch (addMsg->descriptor.which_descriptor) {
+  case ws_display_Descriptor_spi_tag:
+    // EPD and TFT share one SPI descriptor, Add.type selects the driver class
+    if (addMsg->type == ws_display_DisplayClass_DC_TFT)
+      return beginSpiTft(addMsg);
+    if (addMsg->type == ws_display_DisplayClass_DC_EPD)
+      return beginSpiEpd(addMsg);
+    WS_DEBUG_PRINTLN("[display] ERROR: SPI display type must be EPD or TFT!");
+    return false;
+  case ws_display_Descriptor_i2c_tag:
     return beginI2cDisplay(addMsg);
+#if WS_DISPLAY_PARALLEL_INTERFACES
+  case ws_display_Descriptor_ttl_rgb666_tag:
+    return beginTtlRgb666(addMsg);
+  case ws_display_Descriptor_i8080_tag:
+    return beginI8080(addMsg);
+#endif
   default:
+    // RGB666, i8080 and DSI are compiled out until the ParallelPinDescriptor
+    // protobuf lands, see WS_DISPLAY_PARALLEL_INTERFACES
     WS_DEBUG_PRINTLN("[display] ERROR: Unsupported display interface type!");
     return false;
   }
@@ -104,16 +121,16 @@ bool DisplayHardware::begin(ws_display_Add *addMsg) {
     @return True on success, False on failure.
 */
 bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
-  ws_display_TftSpiDescriptor *spi = &msg->interface_type.descriptor.spi_tft;
+  ws_display_SpiDescriptor *spi = &msg->descriptor.descriptor.spi;
   ws_spi_Descriptor *dev = &spi->spi;
 
-  int16_t cs = parsePin(dev->pin_cs);
+  int16_t cs = parsePin(dev->has_pin_cs ? dev->pin_cs : nullptr);
   int16_t dc = parsePin(spi->pin_dc);
-  int16_t mosi = parsePin(dev->pin_mosi);
+  int16_t mosi = parsePin(dev->has_pin_mosi ? dev->pin_mosi : nullptr);
   int16_t sck = parsePin(dev->pin_sck);
 
-  int16_t rst = parsePin(spi->pin_rst);
-  int16_t miso = parsePin(dev->pin_miso);
+  int16_t rst = parsePin(spi->has_pin_rst ? spi->pin_rst : nullptr);
+  int16_t miso = parsePin(dev->has_pin_miso ? dev->pin_miso : nullptr);
 
 #ifdef CORE_LOG_LEVEL
 #if CORE_LOG_LEVEL > 1
@@ -133,12 +150,6 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
 #endif
   if (cs < 0 || dc < 0 || mosi < 0 || sck < 0) {
     WS_DEBUG_PRINT("[display] ERROR: Invalid SPI TFT pin configuration! ");
-    return false;
-  }
-
-  if (dev->bus != 0) {
-    // TODO: fire this back up via errorController
-    WS_DEBUG_PRINTLN("[display] ERROR: Non-default SPI bus not supported!");
     return false;
   }
 
@@ -168,33 +179,16 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
     return false;
   }
 
+  // The display Add carries no backlight since Wippersnapper_Protobuf#247,
+  // so an on-board backlight comes from the board (ws_boards.h / variant).
 #if defined(TFT_BACKLITE)
   _drvDisp->setBacklightPin(TFT_BACKLITE);
 #elif defined(TFT_BACKLIGHT)
   _drvDisp->setBacklightPin(TFT_BACKLIGHT);
+#elif defined(TFT_BACKLIGHT_INVERTED)
+  // Active-low backlight (e.g. LilyGO T-Dongle C5 drives LCD_BL LOW = on)
+  _drvDisp->setBacklightPin(TFT_BACKLIGHT_INVERTED, true);
 #endif
-
-  // Backlight pin from the display Add proto (shared BacklightConfig).
-  // Overrides any board-level TFT_BACKLITE/TFT_BACKLIGHT define when present,
-  // so boards without a hardcoded backlight define (e.g. LilyGO T-Dongle C5)
-  // still work.
-  if (msg->has_backlight) {
-    int16_t bl_pin = -1;
-    bool bl_active_low = false;
-    if (msg->backlight.which_backlight_add ==
-        ws_display_BacklightConfig_backlight_digital_tag) {
-      bl_pin = parsePin(msg->backlight.backlight_add.backlight_digital.pin);
-      // Active-low backlight (e.g. LilyGO T-Dongle C5 drives LCD_BL LOW = on)
-      bl_active_low =
-          msg->backlight.backlight_add.backlight_digital.is_inverted;
-    } else if (msg->backlight.which_backlight_add ==
-               ws_display_BacklightConfig_backlight_pwm_tag) {
-      bl_pin = parsePin(msg->backlight.backlight_add.backlight_pwm.pin);
-    }
-    if (bl_pin >= 0) {
-      _drvDisp->setBacklightPin(bl_pin, bl_active_low);
-    }
-  }
 
   _drvDisp->setWidth(config->width);
   _drvDisp->setHeight(config->height);
@@ -227,13 +221,15 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
 */
 uint8_t
 DisplayHardware::EpdBitBangReadRegister(uint8_t cmd,
-                                        ws_display_EpdSpiDescriptor *config) {
-  int16_t mosi = parsePin(config->spi.pin_mosi);
-  int16_t miso = parsePin(config->spi.pin_miso);
+                                        ws_display_SpiDescriptor *config) {
+  int16_t mosi =
+      parsePin(config->spi.has_pin_mosi ? config->spi.pin_mosi : nullptr);
+  int16_t miso =
+      parsePin(config->spi.has_pin_miso ? config->spi.pin_miso : nullptr);
   int16_t sck = parsePin(config->spi.pin_sck);
-  int16_t cs = parsePin(config->spi.pin_cs);
+  int16_t cs = parsePin(config->spi.has_pin_cs ? config->spi.pin_cs : nullptr);
   int16_t dc = parsePin(config->pin_dc);
-  int16_t rst = parsePin(config->pin_rst);
+  int16_t rst = parsePin(config->has_pin_rst ? config->pin_rst : nullptr);
 
   pinMode(mosi, OUTPUT);
   pinMode(sck, OUTPUT);
@@ -288,7 +284,7 @@ DisplayHardware::EpdBitBangReadRegister(uint8_t cmd,
     @param  config  EPD SPI pin configuration to probe.
     @return True if the panel responds as an SSD1680.
 */
-bool DisplayHardware::detect_ssd1680(ws_display_EpdSpiDescriptor *config) {
+bool DisplayHardware::detect_ssd1680(ws_display_SpiDescriptor *config) {
   uint8_t status = EpdBitBangReadRegister(0x71, config);
   return status == 0xFF;
 }
@@ -298,7 +294,7 @@ bool DisplayHardware::detect_ssd1680(ws_display_EpdSpiDescriptor *config) {
     @param  config  EPD SPI pin configuration to probe.
     @return True if the panel responds as an SSD1683.
 */
-bool DisplayHardware::detect_ssd1683(ws_display_EpdSpiDescriptor *config) {
+bool DisplayHardware::detect_ssd1683(ws_display_SpiDescriptor *config) {
   uint8_t status = EpdBitBangReadRegister(0x2F, config);
   return (status & 0x03) == 0x01;
 }
@@ -308,7 +304,7 @@ bool DisplayHardware::detect_ssd1683(ws_display_EpdSpiDescriptor *config) {
     @param  config  EPD SPI pin configuration to probe.
     @return True if the panel responds as a UC8151D.
 */
-bool DisplayHardware::detect_uc8151d(ws_display_EpdSpiDescriptor *config) {
+bool DisplayHardware::detect_uc8151d(ws_display_SpiDescriptor *config) {
   uint8_t rev = EpdBitBangReadRegister(0x70, config);
   return rev != 0xFF;
 }
@@ -318,7 +314,7 @@ bool DisplayHardware::detect_uc8151d(ws_display_EpdSpiDescriptor *config) {
     @param  config  EPD SPI pin configuration to probe.
     @return True if the panel responds as a UC8179.
 */
-bool DisplayHardware::detect_uc8179(ws_display_EpdSpiDescriptor *config) {
+bool DisplayHardware::detect_uc8179(ws_display_SpiDescriptor *config) {
   uint8_t dualspi = EpdBitBangReadRegister(0x15, config);
   return dualspi != 0xFF;
 }
@@ -328,7 +324,7 @@ bool DisplayHardware::detect_uc8179(ws_display_EpdSpiDescriptor *config) {
     @param  config  EPD SPI pin configuration to probe.
     @return True if the panel responds as a UC8253.
 */
-bool DisplayHardware::detect_uc8253(ws_display_EpdSpiDescriptor *config) {
+bool DisplayHardware::detect_uc8253(ws_display_SpiDescriptor *config) {
   uint8_t status = EpdBitBangReadRegister(0x71, config);
   return status != 0xFF;
 }
@@ -343,38 +339,29 @@ bool DisplayHardware::detect_uc8253(ws_display_EpdSpiDescriptor *config) {
     @return True on success, False on failure.
 */
 bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
-  if (!msg->has_interface_type) {
+  if (!msg->has_descriptor) {
     WS_DEBUG_PRINTLN(
         "[display] ERROR: No interface type specified for SPI EPD!");
     return false;
   }
-  ws_display_EpdSpiDescriptor *spi_epd_config =
-      &msg->interface_type.descriptor.spi_epd;
+  ws_display_SpiDescriptor *spi_epd_config = &msg->descriptor.descriptor.spi;
   ws_spi_Descriptor *spi_pin_config = &spi_epd_config->spi;
 
-  int16_t dc = -1;
-  int16_t rst = -1;
-  int16_t cs = -1;
-  int16_t mosi = -1;
-  int16_t sck = -1;
-  int16_t miso = -1;
-  int16_t sram_cs = -1, busy = -1;
-  if (strlen(spi_pin_config->pin_mosi) >= 2)
-    mosi = parsePin(spi_pin_config->pin_mosi);
-  if (strlen(spi_pin_config->pin_sck) >= 2)
-    sck = parsePin(spi_pin_config->pin_sck);
-  if (strlen(spi_pin_config->pin_miso) >= 2)
-    miso = parsePin(spi_pin_config->pin_miso);
-  if (strlen(spi_epd_config->pin_sram_cs) >= 2)
-    sram_cs = parsePin(spi_epd_config->pin_sram_cs);
-  if (strlen(spi_epd_config->pin_busy) >= 2)
-    busy = parsePin(spi_epd_config->pin_busy);
-  if (strlen(spi_epd_config->pin_dc) >= 2)
-    dc = parsePin(spi_epd_config->pin_dc);
-  if (strlen(spi_epd_config->pin_rst) >= 2)
-    rst = parsePin(spi_epd_config->pin_rst);
-  if (strlen(spi_pin_config->pin_cs) >= 2)
-    cs = parsePin(spi_pin_config->pin_cs);
+  // Optional pins (proto3 `optional`) that are not set parse to -1
+  int16_t mosi = parsePin(
+      spi_pin_config->has_pin_mosi ? spi_pin_config->pin_mosi : nullptr);
+  int16_t sck = parsePin(spi_pin_config->pin_sck);
+  int16_t miso = parsePin(
+      spi_pin_config->has_pin_miso ? spi_pin_config->pin_miso : nullptr);
+  int16_t sram_cs = parsePin(
+      spi_epd_config->has_pin_sram_cs ? spi_epd_config->pin_sram_cs : nullptr);
+  int16_t busy = parsePin(
+      spi_epd_config->has_pin_busy ? spi_epd_config->pin_busy : nullptr);
+  int16_t dc = parsePin(spi_epd_config->pin_dc);
+  int16_t rst =
+      parsePin(spi_epd_config->has_pin_rst ? spi_epd_config->pin_rst : nullptr);
+  int16_t cs =
+      parsePin(spi_pin_config->has_pin_cs ? spi_pin_config->pin_cs : nullptr);
 
 #ifdef CORE_LOG_LEVEL
 #if CORE_LOG_LEVEL > 1
@@ -407,12 +394,6 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
     return false;
   }
 
-  if (spi_pin_config->bus != 0) {
-    // TODO: report back to broker so user and team sees this!
-    WS_DEBUG_PRINTLN("[display] ERROR: Non-default SPI bus not supported!");
-    return false;
-  }
-
   if (msg->which_config != ws_display_Add_config_epd_tag) {
     WS_DEBUG_PRINTLN("[display] ERROR: Expected EPD config for SPI EPD!");
     return false;
@@ -422,6 +403,13 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
   // Parse EPD mode
   if (config->mode == ws_display_EPDMode_EPD_MODE_UNSPECIFIED) {
     WS_DEBUG_PRINTLN("[display] ERROR: EPD mode is unspecified!");
+    return false;
+  }
+  // Tri-colour and quad-colour modes exist in the protobuf but have no
+  // driver here yet, so reject them rather than drawing them as mono
+  if (config->mode != ws_display_EPDMode_EPD_MODE_GRAYSCALE4 &&
+      config->mode != ws_display_EPDMode_EPD_MODE_MONO) {
+    WS_DEBUG_PRINTLN("[display] ERROR: Unsupported EPD mode!");
     return false;
   }
 
@@ -489,6 +477,11 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
   WS_DEBUG_PRINTLN("[display] SPI EPD initialized successfully!");
   return true;
 }
+
+#if WS_DISPLAY_PARALLEL_INTERFACES
+// TODO(Wippersnapper_Protobuf): RGB666 and i8080 are compiled out until the
+// ParallelPinDescriptor protobuf PR lands, see WS_DISPLAY_PARALLEL_INTERFACES
+// in hardware.h. The message names below are the ones #247 commented out.
 
 // ---------------------------------------------------------------------------
 // TTL RGB666 initialization (Qualia ESP32-S3)
@@ -563,7 +556,7 @@ bool DisplayHardware::beginTtlRgb666(ws_display_Add *msg) {
 */
 bool DisplayHardware::beginI8080(ws_display_Add *msg) {
 #if defined(ESP32) && defined(CONFIG_IDF_TARGET_ESP32S3)
-  ws_display_I8080PinDescriptor *i8080 = &msg->interface_type.descriptor.i8080;
+  ws_display_I8080Descriptor *i8080 = &msg->descriptor.descriptor.i8080;
 
   int16_t dc = parsePin(i8080->pin_dc);
   int16_t cs = parsePin(i8080->pin_cs);
@@ -614,6 +607,9 @@ bool DisplayHardware::beginI8080(ws_display_Add *msg) {
     return false;
   }
 
+  // TODO: Add.backlight and Add.power were removed in Wippersnapper_Protobuf
+  // #247 (8ebd2bb); take them from the board or a separate component when
+  // this path is re-enabled.
   // Backlight comes from the Add's shared BacklightConfig (digital or pwm
   // pin). TODO: route it through the digital/pwm controllers so it stays
   // runtime-controllable; for now the driver drives the pin directly.
@@ -689,6 +685,7 @@ bool DisplayHardware::beginI8080(ws_display_Add *msg) {
   return false;
 #endif
 }
+#endif // WS_DISPLAY_PARALLEL_INTERFACES
 
 // ---------------------------------------------------------------------------
 // I2C display initialization (OLED, CharLCD, LED backpack, etc.)
@@ -705,13 +702,13 @@ bool DisplayHardware::beginI2cDisplay(ws_display_Add *msg) {
     return false;
   }
 
-  if (!msg->has_interface_type || msg->interface_type.which_descriptor !=
-                                      ws_display_InterfaceDescriptor_i2c_tag) {
+  if (!msg->has_descriptor ||
+      msg->descriptor.which_descriptor != ws_display_Descriptor_i2c_tag) {
     WS_DEBUG_PRINTLN(
         "[display] ERROR: Expected I2C interface for I2C display!");
     return false;
   }
-  ws_i2c_Descriptor *i2c_cfg = &msg->interface_type.descriptor.i2c;
+  ws_i2c_Descriptor *i2c_cfg = &msg->descriptor.descriptor.i2c;
   uint16_t addr = (uint16_t)i2c_cfg->address;
 
   if (_drvDisp) {
@@ -840,14 +837,15 @@ bool DisplayHardware::write(ws_display_Write *msg) {
     publishAndLogError(F("[display] ERROR: No display driver initialized!"));
     return false;
   }
-  if (!msg || !msg->message) {
+  // Text is the only Write content type so far
+  if (!msg || msg->which_content != ws_display_Write_message_tag) {
     publishAndLogError(F("[display] ERROR: Invalid write message!"));
     return false;
   }
 
   WS_DEBUG_PRINT("[display] Writing message: ");
-  WS_DEBUG_PRINTLNVAR(msg->message);
-  _drvDisp->writeMessage(msg->message);
+  WS_DEBUG_PRINTLNVAR(msg->content.message);
+  _drvDisp->writeMessage(msg->content.message);
   return true;
 }
 
@@ -859,8 +857,8 @@ bool DisplayHardware::write(ws_display_Write *msg) {
 void DisplayHardware::publishAndLogError(const char *error) {
   WS_DEBUG_PRINTVAR(error);
   WS_DEBUG_PRINTLN("");
-  Ws->_display_controller->PublishDisplayComponentError(
-      getAddMsg().interface_type, error);
+  Ws->_display_controller->PublishDisplayComponentError(*getDescriptor(),
+                                                        error);
 }
 
 /*!
@@ -871,6 +869,6 @@ void DisplayHardware::publishAndLogError(const char *error) {
 void DisplayHardware::publishAndLogError(const __FlashStringHelper *error) {
   WS_DEBUG_PRINTVAR(error);
   WS_DEBUG_PRINTLN("");
-  Ws->_display_controller->PublishDisplayComponentError(
-      getAddMsg().interface_type, (const char *)error);
+  Ws->_display_controller->PublishDisplayComponentError(*getDescriptor(),
+                                                        (const char *)error);
 }
