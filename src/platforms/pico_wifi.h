@@ -531,8 +531,19 @@ protected:
     WS_DEBUG_PRINT(connected ? "[wifi] Got an IP address after "
                              : "[wifi] No IP address after ");
     WS_DEBUG_PRINTVAR(millis() - joinStart);
-    WS_DEBUG_PRINT(" ms, RSSI ");
-    WS_DEBUG_PRINTLNVAR(connected ? WiFi.RSSI() : 0);
+    if (connected) {
+      // The access point actually joined, also when any one was allowed
+      uint8_t joined[6] = {0};
+      WiFi.BSSID(joined);
+      WS_DEBUG_PRINT(" ms via ");
+      printBssid(joined);
+      WS_DEBUG_PRINT(" ch ");
+      WS_DEBUG_PRINTVAR(WiFi.channel());
+      WS_DEBUG_PRINT(", RSSI ");
+      WS_DEBUG_PRINTLNVAR(WiFi.RSSI());
+    } else {
+      WS_DEBUG_PRINTLN(" ms");
+    }
     return connected;
   }
 
