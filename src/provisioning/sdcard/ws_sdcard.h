@@ -56,7 +56,7 @@ public:
   void end();
   bool isSDCardInitialized() { return is_mode_offline; }
   bool parseConfigFile();
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   bool ApplySleepConfig();
 #endif
   bool CreateNewLogFile();
@@ -96,7 +96,7 @@ private:
   bool InitSoftRTC();
   void TickSoftRTC();
   void SetSoftRTCCounter(uint32_t counter);
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   bool ParseSleepConfigTimer(const JsonObject &sleep_config,
                              const JsonObject &timer_config, int run_duration);
   bool ParseSleepConfigPin(const JsonObject &sleep_config,

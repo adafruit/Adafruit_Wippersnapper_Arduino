@@ -13,7 +13,7 @@
  *
  */
 #include "model.h"
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
 
 /*!
     @brief  SleepModel constructor
@@ -236,4 +236,4 @@ bool SleepModel::EncodeSleepGoodnight(const char *msg) {
   return true;
 }
 
-#endif // ARDUINO_ARCH_ESP32 || ARDUINO_ARCH_RP2350
+#endif // WS_SLEEP
