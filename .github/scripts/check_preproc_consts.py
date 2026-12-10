@@ -6,20 +6,24 @@ Board variants often declare pins as constants, not macros:
 
     static const uint8_t TFT_BACKLIGHT = 21;   // FunHouse pins_arduino.h
 
-The preprocessor can't see those, so `#if defined(TFT_BACKLIGHT)`,
-`#ifdef TFT_BACKLIGHT` or `#if TFT_BACKLIGHT` is silently false on that board,
-and the code behind it never compiles in. The fix is the idiom the cores use
-for LED_BUILTIN: define the name to itself in that board's ws_boards.h block,
+The preprocessor can't see those, so on that board:
+  - a presence test (`#if defined(TFT_BACKLIGHT)`, `#ifdef`, `#ifndef`) is
+    silently false. The fix is the idiom the cores use for LED_BUILTIN: define
+    the name to itself in that board's ws_boards.h block,
 
-    #define TFT_BACKLIGHT TFT_BACKLIGHT
+        #define TFT_BACKLIGHT TFT_BACKLIGHT
 
-which makes the check fire and keeps the variant's value. Any define of the
-name in the board's active ws_boards.h block counts as handled.
+    which makes the test fire and keeps the variant's value. Any define of the
+    name for that board counts as handled.
+  - a value test (a bare `#if TFT_BACKLIGHT`, or `#if X` where X's expansion
+    reaches the constant) evaluates the constant as 0. The idiom doesn't help
+    there, because a macro isn't re-expanded inside itself; the board needs a
+    numeric macro, or the test belongs in C++.
 
 For every arduino-platform in the workflow's job matrices, ci-arduino's
 all_platforms.py gives the FQBN and, for ESP32 targets, the arduino-esp32
-fork/branch. The script fetches only boards.txt, platform.txt and variants/
-of each core:
+fork/branch. The script fetches only boards.txt, platform.txt, variants/
+(and arduino-pico's lib/**/platform_def.txt -D files) of each core:
   - "owner/branch" targets: a sparse, blobless clone of owner/arduino-esp32
   - other targets: the platform archive of the newest version in the Board
     Manager index (what `arduino-cli core install` installs), from the
@@ -29,8 +33,13 @@ Then, for every example ci-arduino builds for the target (its .test.skip,
 platform.txt < boards.txt < the boards.local.txt ci-arduino installs for that
 example (only in jobs that pass --boards-local-txt), then the FQBN's menu
 options or each menu's first option. Examples sharing an overlay are one
-configuration. For each, it reads the -D defines and the variant headers
-(following #include), and evaluates src/ws_boards.h's #if chain.
+configuration. For each, it takes the -D macros of the expanded C++ compile
+recipe (recipe.cpp.o.pattern, plus the @response files it names), then reads
+the variant headers like the preprocessor would: following #include, and
+skipping lines in inactive #if branches (evaluated against those macros and
+every #define/#undef so far). That gives the board's macros and its C++
+constants (const/constexpr declarations and unscoped enumerators). Last, it
+evaluates src/ws_boards.h's #if chain the same way.
 
 Usage:
   check_preproc_consts.py --workflow WF.json|WF.yml --all-platforms ALL_PLATFORMS.py
@@ -181,7 +190,7 @@ def fetch_board_manager(vendor, arch, build_platform_py, cores_dir):
         raise RuntimeError("%s:%s is in no Board Manager index" % (vendor, arch))
     pl = max(found, key=lambda p: version_key(p["version"]))
     dest = os.path.join(cores_dir, "bm-%s-%s-%s" % (vendor, arch, pl["version"]))
-    if os.path.isfile(os.path.join(dest, "boards.txt")):
+    if os.path.isfile(os.path.join(dest, EXTRACTED)):
         return dest
     print("Downloading %s:%s %s (%s bytes)" % (vendor, arch, pl["version"], pl.get("size")), file=sys.stderr)
     with tempfile.TemporaryDirectory() as tmp:
@@ -198,17 +207,23 @@ def fetch_board_manager(vendor, arch, build_platform_py, cores_dir):
             with tarfile.open(archive) as tf:
                 members = {m.name: m for m in tf.getmembers() if m.isfile()}
                 extract_core_files(list(members), lambda n: tf.extractfile(members[n]).read(), dest)
+    open(os.path.join(dest, EXTRACTED), "w").close()
     return dest
 
 
+EXTRACTED = ".preproc-const-extracted-2"  # bump when extract_core_files() takes more
+
+
 def extract_core_files(names, read, dest):
-    """Write boards.txt, platform.txt and variants/ of a platform archive to dest."""
+    """Write boards.txt, platform.txt, variants/ and lib/**/platform_def.txt
+    (arduino-pico's -D response files) of a platform archive to dest."""
     root = min((n[:-len("boards.txt")] for n in names if n.endswith("boards.txt")
                 and not n.endswith("/boards.local.txt")), key=len)
     for n in names:
         rel = n[len(root):]
         if n.startswith(root) and not n.endswith("/") and \
-                (rel in ("boards.txt", "platform.txt") or rel.startswith("variants/")):
+                (rel in ("boards.txt", "platform.txt") or rel.startswith("variants/")
+                 or (rel.startswith("lib/") and rel.endswith("/platform_def.txt"))):
             out = os.path.join(dest, *rel.split("/"))
             os.makedirs(os.path.dirname(out), exist_ok=True)
             with open(out, "wb") as f:
@@ -237,15 +252,18 @@ def overlay_for(target, folder, repo_root):
     return None
 
 
-def board_props(core, board, options, overlay):
+def board_props(core, board, options, overlay, arch):
     """The board's resolved properties: platform.txt < boards.txt (< overlay),
-    then the selected (or first-listed) option of every menu."""
+    then the selected (or first-listed) option of every menu, with {x}
+    placeholders expanded (unknown ones, like {includes}, to "")."""
     bt = read_props(os.path.join(core, "boards.txt"))
     if overlay:
         bt.update(read_props(overlay))
     if not any(k.startswith(board + ".") for k in bt):
         return None
-    props = {k: v for k, v in read_props(os.path.join(core, "platform.txt")).items() if k.startswith("build.")}
+    props = dict(read_props(os.path.join(core, "platform.txt")))
+    props.update({"runtime.platform.path": os.path.abspath(core).replace("\\", "/"),
+                  "runtime.ide.version": "10607", "build.arch": arch.upper()})
     menus = collections.OrderedDict()
     prefix = board + "."
     for k, v in bt.items():
@@ -263,8 +281,11 @@ def board_props(core, board, options, overlay):
     for menu, opts in menus.items():
         choice = options.get(menu, next(iter(opts)))
         props.update(opts.get(choice, {}))
-    for _ in range(4):  # expand {build.x} placeholders
-        props = {k: re.sub(r"\{([\w.]+)\}", lambda m: props.get(m.group(1), ""), v) for k, v in props.items()}
+    for _ in range(12):  # innermost first, so {build.extra_flags.{build.mcu}} works
+        new = {k: re.sub(r"\{([\w.]+)\}", lambda m: props.get(m.group(1), ""), v) for k, v in props.items()}
+        if new == props:
+            break
+        props = new
     return props
 
 
@@ -275,24 +296,51 @@ CONST_RE = re.compile(
     r"^\s*(?:extern\s+)?(?:static\s+)?(?:inline\s+)?(?:const|constexpr)\s+"
     r"(?:volatile\s+)?[\w:<>]+(?:\s*\*)?\s+(?:const\s+)?([A-Za-z_]\w*)\s*(?:=|\[|;|\{)")
 CONST_MULTI_RE = re.compile(r"^\s*(?:static\s+)?(?:const|constexpr)\s+[\w:]+\s+(.+);")
-ENUM_ITEM_RE = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:=\s*[^,]+)?,?\s*$")
+UNDEF_RE = re.compile(r"^\s*#\s*undef\s+([A-Za-z_]\w*)")
+ENUM_RE = re.compile(r"(?:^|[;{}\s])enum\b(?!\s+(?:class|struct)\b)")
+SCOPED_ENUM_RE = re.compile(r"(?:^|[;{}\s])enum\s+(?:class|struct)\b")
+
+
+def enumerators(body):
+    """Unscoped enumerator names in an enum body (the text between its braces)."""
+    names = []
+    for item in body.split(","):
+        nm = item.split("=")[0].strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", nm):
+            names.append(nm)
+    return names
 
 
 def scan_header(path, core, seen, macros, consts, depth=0):
-    """Collect #defines and C++ constants/enumerators of a variant header and
-    the headers it includes from the variant or variants/ directory."""
+    """Collect the #defines and C++ constants/enumerators a variant header and
+    the headers it includes (from the variant or variants/ directory) declare,
+    following its #if/#ifdef/#else/#endif against `macros` (the target's build
+    macros, updated by every active #define and #undef). Lines in inactive
+    branches are skipped, as the preprocessor would."""
     path = os.path.normpath(path)
     if path in seen or depth > 8 or not os.path.isfile(path):
         return
     seen.add(path)
     rel = os.path.relpath(path, core).replace("\\", "/")
-    text = re.sub(r"/\*.*?\*/", "", open(path, encoding="utf-8", errors="replace").read(), flags=re.S)
-    in_enum = False
-    for raw in text.splitlines():
-        line = raw.split("//")[0]
+    conds = CondStack(macros, lambda where, e: warn_unevaluated(rel, where, e))
+    enum_buf = None  # text of an enum declaration spanning several lines
+    for ln, line in logical_lines(path):
+        if enum_buf is not None:
+            enum_buf += " " + line
+            if "}" in enum_buf:
+                for nm in enumerators(enum_buf.split("{", 1)[1].split("}", 1)[0]):
+                    consts.setdefault(nm, ("%s:%d" % (rel, enum_ln), "enum " + nm))
+                enum_buf = None
+            continue
+        if conds.feed(line, ln) or not conds.active:
+            continue
         m = DEF_RE.match(line)
         if m:
-            macros.setdefault(m.group(1), (rel, m.group(3).strip()))
+            macros[m.group(1)] = ("%s:%d" % (rel, ln), m.group(3).strip())
+            continue
+        m = UNDEF_RE.match(line)
+        if m:
+            macros.pop(m.group(1), None)
             continue
         m = INC_RE.match(line)
         if m:
@@ -301,16 +349,15 @@ def scan_header(path, core, seen, macros, consts, depth=0):
                     scan_header(c, core, seen, macros, consts, depth + 1)
                     break
             continue
-        if re.match(r"^\s*(typedef\s+)?enum\b", line):
-            in_enum = "}" not in line
-            continue
-        if in_enum:
-            if "}" in line:
-                in_enum = False
-            else:
-                m = ENUM_ITEM_RE.match(line)
-                if m:
-                    consts.setdefault(m.group(1), (rel, "enum " + m.group(1)))
+        if SCOPED_ENUM_RE.search(line):
+            continue  # enum class X { A }: A is X::A, not a bare name
+        m = ENUM_RE.search(line)
+        if m and not re.match(r"^[^{]*;\s*$", line[m.end():]):  # skip `enum X : uint8_t;`
+            enum_buf, enum_ln = line[m.end():], ln
+            if "}" in enum_buf and "{" in enum_buf:
+                for nm in enumerators(enum_buf.split("{", 1)[1].split("}", 1)[0]):
+                    consts.setdefault(nm, ("%s:%d" % (rel, ln), "enum " + nm))
+                enum_buf = None
             continue
         m = CONST_RE.match(line)
         if m:
@@ -331,19 +378,24 @@ IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\b")
 
 def logical_lines(path):
     """(line number, text) with continuations joined and comments removed."""
-    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    text = open(path, encoding="utf-8", errors="replace").read()
+    # Block comments go first (keeping their newlines, so line numbers hold)
+    text = re.sub(r"/\*.*?\*/", lambda m: " " + "\n" * m.group(0).count("\n"), text, flags=re.S)
+    lines = text.splitlines()
     i = 0
     while i < len(lines):
         ln, full = i + 1, lines[i]
         while full.rstrip().endswith("\\") and i + 1 < len(lines):
             i += 1
             full = full.rstrip()[:-1] + " " + lines[i]
-        yield ln, re.sub(r"/\*.*?\*/", " ", full.split("//")[0])
+        yield ln, full.split("//")[0]
         i += 1
 
 
 def preprocessor_checks(src_dir, repo_root):
-    """name -> [(path, line, text)] for every name a WS #if/#ifdef/#ifndef tests."""
+    """name -> [(path, line, text, kind)] for every name a WS #if/#ifdef/#ifndef
+    tests. kind is "presence" (defined(X), #ifdef, #ifndef) or "value" (a bare
+    X in #if/#elif, which the preprocessor evaluates as X's expansion)."""
     checks = collections.defaultdict(list)
     for dp, dns, fns in os.walk(src_dir):
         dns[:] = sorted(d for d in dns if d not in SKIP_SRC_DIRS)
@@ -359,18 +411,55 @@ def preprocessor_checks(src_dir, repo_root):
                 kind, expr = m.group(1), m.group(2)
                 names = set()
                 if kind in ("ifdef", "ifndef"):
-                    names.update(expr.split()[:1])
+                    names.update((n, "presence") for n in expr.split()[:1])
                 else:
-                    names.update(DEFINED_RE.findall(expr))
+                    names.update((n, "presence") for n in DEFINED_RE.findall(expr))
                     bare = re.sub(r"defined\s*\(?\s*[A-Za-z_]\w*\s*\)?", " ", expr)
                     bare = re.sub(r"__has_include\s*\(.*?\)", " ", bare)
-                    names.update(n for n in IDENT_RE.findall(bare) if not re.fullmatch(r"\d\w*", n))
-                for nm in names:
-                    checks[nm].append((rel, ln, body.strip()))
+                    names.update((n, "value") for n in IDENT_RE.findall(bare) if not re.fullmatch(r"\d\w*", n))
+                for nm, how in sorted(names):
+                    checks[nm].append((rel, ln, body.strip(), how))
     return checks
 
 
-# ---------------------------------------------------------------- ws_boards.h
+def presence_blind(nm, d):
+    """`defined(nm)` is false on this target although nm is a C++ constant."""
+    return nm in d["consts"] and nm not in d["macros"]
+
+
+def value_blind(nm, d):
+    """The C++ constants a bare `#if nm` reaches on this target. The
+    preprocessor evaluates each as 0: either no macro covers it, or it is a
+    macro defined to itself (`#define X X`), which isn't re-expanded."""
+    found = set()
+
+    def walk(tok, stack):
+        if tok in d["macros"] and tok not in stack:
+            val = re.sub(r"defined\s*\(?\s*[A-Za-z_]\w*\s*\)?", " ", str(d["macros"][tok][1]))
+            for t in IDENT_RE.findall(val):
+                walk(t, stack | {tok})
+        elif tok in d["consts"]:
+            found.add(tok)
+    walk(nm, frozenset())
+    return sorted(found)
+
+
+# ---------------------------------------------------------------- conditionals
+def expand(expr, known, seen=frozenset()):
+    """Macro-expand an #if expression: defined(X) -> 1/0, macros -> their
+    expansion (a macro is not re-expanded inside itself), and any identifier
+    left over -> 0, as in C."""
+    expr = re.sub(r"defined\s*\(\s*([A-Za-z_]\w*)\s*\)|defined\s+([A-Za-z_]\w*)",
+                  lambda m: " 1 " if (m.group(1) or m.group(2)) in known else " 0 ", expr)
+
+    def ident(m):
+        nm = m.group(1)
+        if nm in known and nm not in seen:
+            return " (%s) " % expand(str(known[nm][1]) or "0", known, seen | {nm})
+        return " 0 "
+    return re.sub(r"\b([A-Za-z_]\w*)\b", ident, expr)
+
+
 def eval_cond(kind, expr, known):
     """Evaluate a #if/#ifdef/#ifndef against `known` macros; raises if it can't."""
     expr = expr.strip()
@@ -378,61 +467,104 @@ def eval_cond(kind, expr, known):
         return expr.split()[0] in known
     if kind == "ifndef":
         return expr.split()[0] not in known
-    e = re.sub(r"defined\s*\(\s*([A-Za-z_]\w*)\s*\)|defined\s+([A-Za-z_]\w*)",
-               lambda m: " 1 " if (m.group(1) or m.group(2)) in known else " 0 ", expr)
+    e = expand(expr, known)
+    e = re.sub(r"\b(0[xX][0-9a-fA-F]+|\d+)[uUlL]+\b", r"\1", e)
     e = e.replace("&&", " and ").replace("||", " or ")
     e = re.sub(r"!(?!=)", " not ", e)
-
-    def ident(m):
-        v = str(known.get(m.group(1), ("", ""))[1]).strip()
-        return v if re.fullmatch(r"\d+", v) else "0"
-    e = re.sub(r"\b(?!(?:and|or|not)\b)([A-Za-z_]\w*)\b", ident, e)
-    e = re.sub(r"\b(\d+)[uUlL]+\b", r"\1", e)
+    e = re.sub(r"(?<![<>=!])/(?!/)", "//", e)  # C integer division
     return bool(eval(e, {"__builtins__": {}}))  # noqa: S307 - operators and ints only
 
 
-def ws_board_defines(ws_boards_h, known_in):
-    """The defines ws_boards.h makes for a target, and whether it reached the
-    final #else (board not identified)."""
-    known = dict(known_in)
-    out, hit_else, stack = {}, False, []  # stack: [active, taken, parent_active, depth]
-    for ln, line in logical_lines(ws_boards_h):
-        parent = all(s[0] for s in stack)
+class CondStack:
+    """Tracks #if/#ifdef/#ifndef/#elif/#else/#endif nesting against a `known`
+    macro dict, so callers can skip lines in inactive branches. A condition
+    that can't be evaluated is passed to on_error(line number, exception),
+    whose return value (or exception) decides."""
+
+    def __init__(self, known, on_error):
+        self.known, self.on_error, self.stack = known, on_error, []  # [active, taken, parent]
+
+    @property
+    def active(self):
+        return all(s[0] for s in self.stack)
+
+    def _eval(self, kind, expr, ln):
+        try:
+            return eval_cond(kind, expr, self.known)
+        except Exception as e:  # unknown operator, function-like macro, __has_include...
+            return self.on_error(ln, e)
+
+    def feed(self, line, ln):
+        """Process `line` if it is a conditional directive; return whether it was."""
         m = COND_RE.match(line)
         if m:
             kind, expr = m.group(1), m.group(2)
-            try:
-                if kind in ("if", "ifdef", "ifndef"):
-                    act = parent and eval_cond(kind, expr, known)
-                    stack.append([act, act, parent])
-                elif stack:
-                    top = stack[-1]
-                    act = top[2] and not top[1] and eval_cond("if", expr, known)
-                    top[0], top[1] = act, top[1] or act
-            except Exception as e:
-                raise RuntimeError("ws_boards.h:%d: can't evaluate `%s`: %s" % (ln, line.strip(), e))
-            continue
-        if re.match(r"^\s*#\s*else\b", line) and stack:
-            top = stack[-1]
-            top[0], top[1] = top[2] and not top[1], True
-            if top[0] and len(stack) == 2:  # the board chain's #else (inside the include guard)
+            if kind in ("if", "ifdef", "ifndef"):
+                parent = self.active
+                act = parent and self._eval(kind, expr, ln)
+                self.stack.append([act, act, parent])
+            elif self.stack:
+                top = self.stack[-1]
+                act = top[2] and not top[1] and self._eval("if", expr, ln)
+                top[0], top[1] = act, top[1] or act
+            return True
+        if re.match(r"^\s*#\s*else\b", line):
+            if self.stack:
+                top = self.stack[-1]
+                top[0], top[1] = top[2] and not top[1], True
+            return True
+        if re.match(r"^\s*#\s*endif\b", line):
+            if self.stack:
+                self.stack.pop()
+            return True
+        return False
+
+
+_warned = set()
+
+
+def warn_unevaluated(rel, ln, e):
+    """A variant #if this script can't evaluate: keep the branch, like before."""
+    if (rel, ln) not in _warned:
+        _warned.add((rel, ln))
+        print("::warning::%s:%d: can't evaluate this #if (%s); treating it as true" % (rel, ln, e), file=sys.stderr)
+    return True
+
+
+# ---------------------------------------------------------------- ws_boards.h
+def ws_board_defines(ws_boards_h, known_in):
+    """(defines ws_boards.h makes for a target, every macro defined after it,
+    whether it reached the final #else, i.e. no board identified)."""
+    known = dict(known_in)
+
+    def fail(ln, e):
+        raise RuntimeError("ws_boards.h:%d: can't evaluate this #if: %s" % (ln, e))
+    conds = CondStack(known, fail)
+    out, hit_else = {}, False
+    for ln, line in logical_lines(ws_boards_h):
+        if conds.feed(line, ln):
+            # the board chain's #else (inside the include guard) taken: no board matched
+            if re.match(r"^\s*#\s*else\b", line) and len(conds.stack) == 2 and conds.active:
                 hit_else = True
             continue
-        if re.match(r"^\s*#\s*endif\b", line) and stack:
-            stack.pop()
+        if not conds.active:
             continue
         m = DEF_RE.match(line)
-        if m and parent:
-            out[m.group(1)] = ("ws_boards.h:%d" % ln, m.group(3).strip())
-            known[m.group(1)] = out[m.group(1)]
-    return out, hit_else
+        if m:
+            out[m.group(1)] = known[m.group(1)] = ("ws_boards.h:%d" % ln, m.group(3).strip())
+            continue
+        m = UNDEF_RE.match(line)
+        if m:
+            out.pop(m.group(1), None)
+            known.pop(m.group(1), None)
+    return out, known, hit_else
 
 
 # ---------------------------------------------------------------- main
 def resolve_target(label, fqbn, arch, board, options, key, core, overlay, examples, ws_boards_h, per_target):
     """Resolve one target configuration's macros, constants and ws_boards.h
     defines into per_target[label]; report an error when it can't."""
-    props = board_props(core, board, options, overlay)
+    props = board_props(core, board, options, overlay, arch)
     if props is None:
         error("%s: board %s is not in %s/boards.txt" % (label, board, key))
         return
@@ -442,10 +574,13 @@ def resolve_target(label, fqbn, arch, board, options, key, core, overlay, exampl
     if not variant or not headers:
         error("%s: no pins_arduino.h or variant.h in variants/%s of %s" % (label, variant, key))
         return
+    # Command-line macros first: the variant's #if blocks are evaluated against them.
+    # They come from the C++ compile recipe, plus the @response files it names.
     macros, consts, seen = {}, {}, set()
-    for h in headers:
-        scan_header(os.path.join(vdir, h), core, seen, macros, consts)
-    flags = " ".join(v for k, v in props.items() if k.startswith("build."))
+    flags = props.get("recipe.cpp.o.pattern") or " ".join(v for k, v in props.items() if k.startswith("build."))
+    for rf in re.findall(r'@"?([^"\s]+)', flags):
+        if os.path.isfile(rf):
+            flags += " " + open(rf, encoding="utf-8", errors="replace").read()
     for m in re.finditer(r"-D\s*([A-Za-z_]\w*)(?:=(\S+))?", flags):
         macros.setdefault(m.group(1), ("boards.txt", (m.group(2) or "1").strip("'\"")))
     if props.get("build.board"):
@@ -453,16 +588,19 @@ def resolve_target(label, fqbn, arch, board, options, key, core, overlay, exampl
     macros.setdefault("ARDUINO_ARCH_" + (props.get("build.arch") or arch).upper(), ("platform", "1"))
     for extra in ARCH_EXTRA.get(arch, []):
         macros.setdefault(extra, ("platform", "1"))
+    build_macros = sorted(k for k, v in macros.items() if v[0] == "boards.txt")
+    for h in headers:
+        scan_header(os.path.join(vdir, h), core, seen, macros, consts)
     try:
-        ws, hit_else = ws_board_defines(ws_boards_h, macros)
+        ws, macros, hit_else = ws_board_defines(ws_boards_h, macros)
     except RuntimeError as e:
         error("%s: %s" % (label, e))
         return
     if hit_else or "BOARD_ID" not in ws:
         error("%s: ws_boards.h names no board for it (ARDUINO_%s, -D: %s)"
-              % (label, props.get("build.board"),
-                 " ".join(sorted(k for k, v in macros.items() if v[0] == "boards.txt"))))
+              % (label, props.get("build.board"), " ".join(build_macros)))
         return
+    # macros: everything defined once ws_boards.h is through (build, variant, ws_boards.h)
     per_target[label] = dict(fqbn=fqbn, core=key, variant=variant, overlay=overlay, examples=examples,
                              board_id=ws["BOARD_ID"][1], macros=macros, consts=consts, ws=ws)
 
@@ -521,34 +659,47 @@ def main():
                            ws_boards_h, per_target)
 
     checks = preprocessor_checks(args.src, repo_root)
-    hazards = []  # (name, [targets])
+    # hazards: (name, kind, {target: [C++ constants the test can't see]})
+    hazards = []
     for nm in sorted(checks):
-        blind = [t for t, d in per_target.items()
-                 if nm in d["consts"] and nm not in d["macros"] and nm not in d["ws"]]
-        if blind:
-            hazards.append((nm, blind))
+        kinds = {how for _, _, _, how in checks[nm]}
+        if "presence" in kinds:
+            blind = {t: [nm] for t, d in per_target.items() if presence_blind(nm, d)}
+            if blind:
+                hazards.append((nm, "presence", blind))
+        if "value" in kinds:
+            blind = {t: c for t, d in per_target.items() for c in [value_blind(nm, d)] if c}
+            if blind:
+                hazards.append((nm, "value", blind))
 
     # ------------------------------------------------------------ report
     gha = bool(os.environ.get("GITHUB_ACTIONS"))
     out = io.StringIO()
     out.write("## Preprocessor checks on board-variant C++ constants\n\n")
     if hazards:
-        out.write("**%d name(s) are tested with the preprocessor but are only a C++ constant on some CI "
-                  "target.** The check is always false there. Fix: add `#define NAME NAME` to that "
-                  "board's block in `src/ws_boards.h` (the core's `LED_BUILTIN` idiom).\n\n" % len(hazards))
-        for nm, blind in hazards:
-            out.write("### `%s`\n\n" % nm)
-            for t in blind:
+        out.write("**%d preprocessor test(s) depend on a name that is only a C++ constant on some CI target, "
+                  "so the preprocessor can't see it there.**\n\n"
+                  "- Presence tests (`defined(X)`, `#ifdef X`, `#ifndef X`) are always false. Fix: add "
+                  "`#define X X` to that board's block in `src/ws_boards.h` (the core's `LED_BUILTIN` idiom).\n"
+                  "- Value tests (a bare `X` in `#if`) evaluate the constant as 0, and `#define X X` doesn't "
+                  "help, because a macro isn't re-expanded inside itself. Fix: give the board a numeric macro, "
+                  "or test the value in C++ (`if (X)` or `if constexpr`).\n\n" % len(hazards))
+        for nm, how, blind in hazards:
+            out.write("### `%s` (%s test)\n\n" % (nm, how))
+            for t, cs in blind.items():
                 d = per_target[t]
-                out.write("- `%s` (%s, variant `%s`): `%s`: `%s`\n"
-                          % (t, d["board_id"], d["variant"], d["consts"][nm][0], d["consts"][nm][1]))
+                for c in cs:
+                    out.write("- `%s` (%s, variant `%s`): `%s`: `%s`%s\n"
+                              % (t, d["board_id"], d["variant"], d["consts"][c][0], d["consts"][c][1],
+                                 "" if c == nm else " (reached through `%s`'s expansion)" % nm))
             out.write("\nTested at:\n\n")
-            for rel, ln, txt in checks[nm]:
-                out.write("- `%s:%d`: `%s`\n" % (rel, ln, txt))
+            for rel, ln, txt, k in checks[nm]:
+                if k == how:
+                    out.write("- `%s:%d`: `%s`\n" % (rel, ln, txt))
             out.write("\n")
     else:
-        out.write("No hazards: every name WipperSnapper tests with the preprocessor is a macro (or absent) "
-                  "in all %d target configurations.\n\n" % len(per_target))
+        out.write("No hazards: no name WipperSnapper tests with the preprocessor depends on a board-variant "
+                  "C++ constant, in all %d target configurations.\n\n" % len(per_target))
     if errors:
         out.write("### Targets that couldn't be resolved\n\n" + "".join("- %s\n" % e for e in errors) + "\n")
     out.write("<details><summary>%d target configurations checked</summary>\n\n| target | BOARD_ID | core | "
@@ -564,12 +715,21 @@ def main():
     for path in filter(None, (args.report, os.environ.get("GITHUB_STEP_SUMMARY"))):
         with open(path, "a", encoding="utf-8") as f:
             f.write(report)
-    for nm, blind in hazards:
-        msg = ("%s is only a C++ constant on %s, so this preprocessor check is always false there. "
-               "Add `#define %s %s` to the board's ws_boards.h block." % (nm, ", ".join(blind), nm, nm))
-        for rel, ln, _ in checks[nm]:
+    for nm, how, blind in hazards:
+        where = ", ".join(sorted(blind))
+        if how == "presence":
+            msg = ("%s is only a C++ constant on %s, so this presence test is always false there. "
+                   "Add `#define %s %s` to the board's ws_boards.h block." % (nm, where, nm, nm))
+        else:
+            consts = sorted({c for cs in blind.values() for c in cs})
+            msg = ("On %s, `#if %s` reaches the C++ constant(s) %s, which the preprocessor evaluates as 0 "
+                   "(`#define X X` doesn't help here). Use a numeric macro, or test it in C++."
+                   % (where, nm, ", ".join(consts)))
+        for rel, ln, _, k in checks[nm]:
+            if k != how:
+                continue
             if gha:
-                print("::error file=%s,line=%d,title=Preprocessor check on a C++ constant::%s" % (rel, ln, msg))
+                print("::error file=%s,line=%d,title=Preprocessor test on a C++ constant::%s" % (rel, ln, msg))
             else:
                 print("%s:%d: %s" % (rel, ln, msg))
     if errors:
