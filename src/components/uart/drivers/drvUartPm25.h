@@ -62,6 +62,14 @@ public:
   }
 
   /*!
+      @brief    Selects the Cubic PM1006 protocol instead of the PMS5003 one.
+                Must be called before begin().
+      @param    is_pm1006
+                True if the device is a PM1006.
+  */
+  void SetIsPm1006(bool is_pm1006) { _is_pm1006 = is_pm1006; }
+
+  /*!
       @brief    Initializes the Adafruit_PM25AQI instance.
       @returns  True if initialized successfully, False otherwise.
   */
@@ -75,7 +83,7 @@ public:
       WS_DEBUG_PRINTLN("[uart] ERROR: PM2.5 serial port is null!");
       return false;
     }
-    return _pm25->begin_UART(serial);
+    return _pm25->begin_UART(serial, _is_pm1006);
   }
 
   /*!
@@ -213,5 +221,6 @@ protected:
   PM25_AQI_Data _cached_data;        ///< Last decoded sensor frame
   unsigned long _cached_data_ms = 0; ///< millis() of last successful read
   bool _has_cached_data = false;     ///< True once a frame has been cached
+  bool _is_pm1006 = false;           ///< True if the device is a PM1006
 };
 #endif // DRV_UART_PM25_H
