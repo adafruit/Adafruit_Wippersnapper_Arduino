@@ -145,24 +145,30 @@ def fetch_esp32_ref(ref, cores_dir):
     return dest
 
 
-_indexes = None
+_indexes = {}  # url -> parsed index, or None when it couldn't be read
 
 
-def board_manager_indexes(build_platform_py):
-    global _indexes
-    if _indexes is None:
-        text = open(build_platform_py, encoding="utf-8").read()
-        block = re.search(r"^BSP_URLS\s*=\s*\((.*?)^\)", text, re.S | re.M).group(1)
-        urls = [u for line in block.splitlines() if not line.strip().startswith("#")
-                for u in re.findall(r"https?://[^\s,\"]+\.json", line)]
-        _indexes = []
-        for url in urls:
+def board_manager_platforms(vendor, arch, build_platform_py):
+    """Every vendor:arch platform release in the first Board Manager index (in
+    BSP_URLS order) that lists one, as arduino-cli would find it. Indexes are
+    read lazily, so an unreachable one only matters if it is needed."""
+    text = open(build_platform_py, encoding="utf-8").read()
+    block = re.search(r"^BSP_URLS\s*=\s*\((.*?)^\)", text, re.S | re.M).group(1)
+    urls = [u for line in block.splitlines() if not line.strip().startswith("#")
+            for u in re.findall(r"https?://[^\s,\"]+\.json", line)]
+    for url in urls:
+        if url not in _indexes:
             try:
                 data = retry("index " + url, lambda: urllib.request.urlopen(url, timeout=120).read())
-                _indexes.append(json.loads(data))
+                _indexes[url] = json.loads(data)
             except Exception as e:
                 print("::warning::could not read %s: %s" % (url, e), file=sys.stderr)
-    return _indexes
+                _indexes[url] = None
+        found = [pl for pkg in (_indexes[url] or {}).get("packages", []) if pkg.get("name") == vendor
+                 for pl in pkg.get("platforms", []) if pl.get("architecture") == arch]
+        if found:
+            return found
+    return []
 
 
 def version_key(v):
@@ -170,8 +176,7 @@ def version_key(v):
 
 
 def fetch_board_manager(vendor, arch, build_platform_py, cores_dir):
-    found = [pl for idx in board_manager_indexes(build_platform_py) for pkg in idx.get("packages", [])
-             if pkg.get("name") == vendor for pl in pkg.get("platforms", []) if pl.get("architecture") == arch]
+    found = board_manager_platforms(vendor, arch, build_platform_py)
     if not found:
         raise RuntimeError("%s:%s is in no Board Manager index" % (vendor, arch))
     pl = max(found, key=lambda p: version_key(p["version"]))
