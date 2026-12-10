@@ -190,6 +190,12 @@ void SleepController::WakeFromLightSleep() {
     WS_DEBUG_PRINTLN("[sleep] Re-enabled external components");
   }
 
+  // Turn display backlights back on, after any panel power rail is back up
+  if (Ws->_display_controller != nullptr) {
+    Ws->_display_controller->setBacklights(true);
+    WS_DEBUG_PRINTLN("[sleep] Display backlights on");
+  }
+
   // Re-initialize SD card if it was previously initialized
   if (Ws->_sdCardV2->isModeOffline()) {
     if (!Ws->_sdCardV2->begin()) {
@@ -482,6 +488,13 @@ void SleepController::StartSleep() {
     SetSoftRtcCounter(counter);
     WS_DEBUG_PRINT("[sleep] Stored soft RTC counter: ");
     WS_DEBUG_PRINTLNVAR(counter);
+  }
+
+  // Turn display backlights off. Not gated on _has_ext_pwr_components: boards
+  // like the FunHouse have a backlight pin but no TFT power rail to cut.
+  if (Ws->_display_controller != nullptr) {
+    WS_DEBUG_PRINTLN("[sleep] Turning off display backlights before sleep...");
+    Ws->_display_controller->setBacklights(false);
   }
 
   // Disable any external components that draw power during sleep

@@ -491,6 +491,19 @@ void DisplayController::update(int32_t rssi, bool is_connected) {
 }
 
 /*!
+    @brief  Turns the backlight on or off on every display that has one,
+            e.g. off before sleep and back on after a light-sleep wake.
+    @param  on  True to turn the backlights on, False to turn them off.
+*/
+void DisplayController::setBacklights(bool on) {
+  for (uint8_t i = 0; i < _num_displays; i++) {
+    if (_displays[i] && _displays[i]->hasBacklight()) {
+      _displays[i]->setBacklight(on);
+    }
+  }
+}
+
+/*!
     @brief  Finds a display by its interface descriptor (SPI CS pin or I2C
             address), so identical components on different pins are
             distinct displays.

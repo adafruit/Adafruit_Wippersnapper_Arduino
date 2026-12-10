@@ -124,6 +124,36 @@ public:
   }
 
   /*!
+      @brief  Checks if this display has a backlight control pin.
+      @return True if a backlight pin was set, False otherwise.
+  */
+  bool hasBacklight() { return _pin_bl != -1; }
+
+  /*!
+      @brief  Turns the backlight on or off, honoring an active-low pin.
+              Does nothing if no backlight pin was set.
+      @param  on  True to turn the backlight on, False to turn it off.
+  */
+  void setBacklight(bool on) {
+    if (_pin_bl == -1)
+      return;
+    pinMode(_pin_bl, OUTPUT);
+    uint8_t level;
+    if (on) {
+      if (_bl_active_low)
+        level = LOW;
+      else
+        level = HIGH;
+    } else {
+      if (_bl_active_low)
+        level = HIGH;
+      else
+        level = LOW;
+    }
+    digitalWrite(_pin_bl, level);
+  }
+
+  /*!
       @brief  Skips the panel shutdown (blank, display off, backlight off)
               in the destructor. Used when a new display has already taken
               over the same panel, so deleting this driver must not turn it

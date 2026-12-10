@@ -62,6 +62,8 @@ public:
   ~DisplayHardware();
   bool begin(ws_display_Add *addMsg);
   void skipShutdownOnDelete();
+  bool hasBacklight();
+  void setBacklight(bool on);
   bool write(ws_display_Write *msg);
   const char *getName();
   ws_display_Add getAddMsg();

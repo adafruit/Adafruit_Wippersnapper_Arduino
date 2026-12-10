@@ -40,6 +40,26 @@ void DisplayHardware::skipShutdownOnDelete() {
 }
 
 /*!
+    @brief  Checks if this display has a backlight control pin.
+    @return True if the display driver has a backlight pin, False otherwise.
+*/
+bool DisplayHardware::hasBacklight() {
+  if (!_drvDisp)
+    return false;
+  return _drvDisp->hasBacklight();
+}
+
+/*!
+    @brief  Turns this display's backlight on or off. Does nothing if the
+            display has no driver or no backlight pin.
+    @param  on  True to turn the backlight on, False to turn it off.
+*/
+void DisplayHardware::setBacklight(bool on) {
+  if (_drvDisp)
+    _drvDisp->setBacklight(on);
+}
+
+/*!
     @brief  Gets the stored Display Add message for this display instance.
     @return The Display Add message struct.
 */
@@ -191,23 +211,27 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
 
   // The display Add carries no backlight since Wippersnapper_Protobuf#247,
   // so an on-board backlight comes from the board (ws_boards.h / variant).
+  // Boards without one leave bl_pin at -1 and the driver has no backlight.
+  int16_t bl_pin = -1;
+  bool bl_active_low = false;
 #if defined(TFT_BACKLITE)
-  _drvDisp->setBacklightPin(TFT_BACKLITE);
+  bl_pin = TFT_BACKLITE;
 #elif defined(TFT_BACKLIGHT)
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT);
+  bl_pin = TFT_BACKLIGHT;
 #elif defined(FH_TFT_BACKLIGHT)
   // This is a patch for FunHouse as the backlight defined in the vairant is a
   // static const, not a define
-  _drvDisp->setBacklightPin(FH_TFT_BACKLIGHT);
+  bl_pin = FH_TFT_BACKLIGHT;
 #elif defined(TFT_BACKLIGHT_PIN)
   // Backlight pin from ws_boards.h, optionally active-low (e.g. the LilyGO
   // T-Dongle C5 drives LCD_BL LOW = on)
+  bl_pin = TFT_BACKLIGHT_PIN;
 #if defined(TFT_BACKLIGHT_ACTIVE_LOW)
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT_PIN, true);
-#else
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT_PIN);
+  bl_active_low = true;
 #endif
 #endif
+  if (bl_pin != -1)
+    _drvDisp->setBacklightPin(bl_pin, bl_active_low);
 
   _drvDisp->setWidth(config->width);
   _drvDisp->setHeight(config->height);

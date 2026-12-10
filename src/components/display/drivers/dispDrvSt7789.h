@@ -48,8 +48,8 @@ public:
       delete _display;
       _display = nullptr;
     }
-    if (_pin_bl >= 0 && !_skip_shutdown)
-      digitalWrite(_pin_bl, _bl_active_low ? HIGH : LOW);
+    if (!_skip_shutdown)
+      setBacklight(false);
   }
 
   /*!
@@ -73,9 +73,8 @@ public:
     _display->setTextSize(_text_sz);
 
     // Turn on backlight (honor active-low panels)
-    if (_pin_bl >= 0) {
-      pinMode(_pin_bl, OUTPUT);
-      digitalWrite(_pin_bl, _bl_active_low ? LOW : HIGH);
+    if (hasBacklight()) {
+      setBacklight(true);
       WS_DEBUG_PRINTLN("[display] Backlight ON");
     }
 
