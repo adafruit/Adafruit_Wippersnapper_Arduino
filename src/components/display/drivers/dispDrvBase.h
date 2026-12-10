@@ -154,6 +154,15 @@ public:
   }
 
   /*!
+      @brief  Turns the panel on or off, e.g. off before sleep and back on
+              after a light-sleep wake. Defaults to the backlight; drivers
+              for panels without one (e.g. OLEDs) override this to send
+              their own display on/off command.
+      @param  on  True to turn the panel on, False to turn it off.
+  */
+  virtual void setPower(bool on) { setBacklight(on); }
+
+  /*!
       @brief  Skips the panel shutdown (blank, display off, backlight off)
               in the destructor. Used when a new display has already taken
               over the same panel, so deleting this driver must not turn it

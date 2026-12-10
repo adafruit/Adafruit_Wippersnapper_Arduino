@@ -27,6 +27,10 @@ DisplayHardware::~DisplayHardware() {
     delete _drvDisp;
     _drvDisp = nullptr;
   }
+  if (_last_message) {
+    free(_last_message);
+    _last_message = nullptr;
+  }
 }
 
 /*!
@@ -40,23 +44,51 @@ void DisplayHardware::skipShutdownOnDelete() {
 }
 
 /*!
-    @brief  Checks if this display has a backlight control pin.
-    @return True if the display driver has a backlight pin, False otherwise.
+    @brief  Turns this display's panel on or off (backlight for TFTs, a
+            display on/off command for OLEDs). Does nothing if the display
+            has no driver.
+    @param  on  True to turn the panel on, False to turn it off.
 */
-bool DisplayHardware::hasBacklight() {
-  if (!_drvDisp)
-    return false;
-  return _drvDisp->hasBacklight();
+void DisplayHardware::setPower(bool on) {
+  if (_drvDisp)
+    _drvDisp->setPower(on);
 }
 
 /*!
-    @brief  Turns this display's backlight on or off. Does nothing if the
-            display has no driver or no backlight pin.
-    @param  on  True to turn the backlight on, False to turn it off.
+    @brief  Re-initializes this display after a light-sleep wake and
+            redraws its status bar and last message. A panel on a power
+            rail cut during sleep has reset and lost its setup; the wake
+            checkin skips an unchanged display Add, so it is re-created
+            here from the stored Add message. EPDs are skipped: e-ink keeps
+            its image without power, and a re-begin would force a slow
+            full refresh on every wake.
+    @param  aio_user  Adafruit IO username to draw on the status bar.
+    @return True if the display was re-initialized (or skipped), False if
+            the driver failed to begin.
 */
-void DisplayHardware::setBacklight(bool on) {
-  if (_drvDisp)
-    _drvDisp->setBacklight(on);
+bool DisplayHardware::reinitFromLightSleep(const char *aio_user) {
+  if (_class == ws_display_DisplayClass_DC_EPD)
+    return true;
+
+  // The panel has already reset, don't send it blank/off commands
+  if (_drvDisp) {
+    _drvDisp->skipShutdownOnDelete();
+    delete _drvDisp;
+    _drvDisp = nullptr;
+  }
+
+  // Same driver begin() as a fresh Add, which clears the panel
+  if (!begin(&_addMsg)) {
+    publishAndLogError(
+        F("[display] ERROR: Failed to re-initialize display after light "
+          "sleep"));
+    return false;
+  }
+
+  drawStatusBar(aio_user);
+  if (_last_message != nullptr)
+    _drvDisp->writeMessage(_last_message);
+  return true;
 }
 
 /*!
@@ -109,7 +141,10 @@ bool DisplayHardware::begin(ws_display_Add *addMsg) {
     return false;
   }
 
-  _addMsg = *addMsg; // Store the add message for potential future reference
+  // Store the add message for potential future reference.
+  // reinitFromLightSleep() passes &_addMsg back in, so skip the self-copy.
+  if (addMsg != &_addMsg)
+    _addMsg = *addMsg;
   snprintf(_name, sizeof(_name), "%s", addMsg->name ? addMsg->name : "");
   _class = addMsg->type;
 
@@ -889,6 +924,11 @@ bool DisplayHardware::write(ws_display_Write *msg) {
   WS_DEBUG_PRINT("[display] Writing message: ");
   WS_DEBUG_PRINTLNVAR(msg->content.message);
   _drvDisp->writeMessage(msg->content.message);
+
+  // Keep a heap copy so reinitFromLightSleep() can redraw it after a wake
+  if (_last_message)
+    free(_last_message);
+  _last_message = strdup(msg->content.message);
   return true;
 }
 

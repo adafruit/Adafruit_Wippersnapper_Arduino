@@ -42,6 +42,7 @@ public:
   identityDescriptor(const ws_display_Descriptor &desc);
   void update(int32_t rssi, bool is_connected);
   void setBacklights(bool on);
+  void reinitFromLightSleep();
 
 private:
   DisplayHardware *_displays[MAX_DISPLAYS] = {nullptr};

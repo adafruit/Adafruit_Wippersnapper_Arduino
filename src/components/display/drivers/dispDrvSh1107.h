@@ -125,6 +125,20 @@ public:
     }
   }
 
+  /*!
+      @brief  Turns the SH1107 panel on or off. The panel keeps its RAM
+              while off, so turning it back on restores the last frame.
+      @param  on  True to turn the panel on, False to turn it off.
+  */
+  void setPower(bool on) override {
+    if (_display == nullptr)
+      return;
+    if (on)
+      _display->oled_command(SH110X_DISPLAYON);
+    else
+      _display->oled_command(SH110X_DISPLAYOFF);
+  }
+
 protected:
   Adafruit_SH1107 *_display = nullptr; ///< SH1107 driver instance
 };

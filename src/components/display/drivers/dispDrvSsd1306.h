@@ -139,6 +139,21 @@ public:
     }
   }
 
+  /*!
+      @brief    Turns the SSD1306 panel on or off. The panel keeps its RAM
+                while off, so turning it back on restores the last frame.
+      @param    on
+                  True to turn the panel on, False to turn it off.
+  */
+  void setPower(bool on) override {
+    if (_display == nullptr)
+      return;
+    if (on)
+      _display->ssd1306_command(SSD1306_DISPLAYON);
+    else
+      _display->ssd1306_command(SSD1306_DISPLAYOFF);
+  }
+
 protected:
   Adafruit_SSD1306 *_display =
       nullptr; ///< Pointer to the Adafruit_SSD1306 object
