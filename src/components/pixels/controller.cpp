@@ -133,6 +133,13 @@ bool PixelsController::Handle_Pixels_Add(ws_pixels_Add *msg) {
 
   WS_DEBUG_PRINT("[pixels]: Added strand on Pin ");
   WS_DEBUG_PRINTLNVAR(msg->pin_data);
+
+  // Handle optional initial write
+  if (msg->has_write) {
+    WS_DEBUG_PRINT("[pixels]: Processing initial write, color ");
+    WS_DEBUG_PRINTLNVAR(msg->write.color);
+    _pixel_strands[_num_strands]->FillStrand(msg->write.color);
+  }
   _num_strands++;
 
   return true;
