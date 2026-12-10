@@ -53,6 +53,7 @@
 #define STATUS_DOTSTAR_NUM 5                     ///< Number of DotStar LEDs
 #define STATUS_DOTSTAR_COLOR_ORDER DOTSTAR_GBR   ///< DotStar Color Order
 #define USE_PSRAM ///< Board has PSRAM, use it for dynamic memory allocation
+#define FH_TFT_BACKLIGHT 21 ///< On-board TFT backlight pin (GPIO21)
 #elif defined(ARDUINO_METRO_ESP32S2)
 #define BOARD_ID "metroesp32s2"
 #define USE_TINYUSB

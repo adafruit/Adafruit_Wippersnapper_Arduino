@@ -193,8 +193,10 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
   // so an on-board backlight comes from the board (ws_boards.h / variant).
 #if defined(TFT_BACKLITE)
   _drvDisp->setBacklightPin(TFT_BACKLITE);
-#elif defined(TFT_BACKLIGHT)
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT);
+#elif defined(FH_TFT_BACKLIGHT)
+  // This is a patch for FunHouse as the backlight defined in the vairant is a
+  // static const, not a define
+  _drvDisp->setBacklightPin(FH_TFT_BACKLIGHT);
 #elif defined(TFT_BACKLIGHT_PIN)
   // Backlight pin from ws_boards.h, optionally active-low (e.g. the LilyGO
   // T-Dongle C5 drives LCD_BL LOW = on)
