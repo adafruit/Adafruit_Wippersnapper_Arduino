@@ -81,8 +81,8 @@ protected:
   ws_display_DisplayClass _class = ws_display_DisplayClass_DC_UNSPECIFIED;
   /// Active concrete display driver.
   dispDrvBase *_drvDisp = nullptr;
+  /// Store the add message for interface descriptor.
   ws_display_Add _addMsg = ws_display_Add_init_default;
-  ///< Store the add message for interface descriptor
   /// Copy of the last message, used by reinitFromLightSleep() during light
   /// sleep to restore the message to the display.
   char *_last_message = nullptr;
