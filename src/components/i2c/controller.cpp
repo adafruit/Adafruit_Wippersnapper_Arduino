@@ -52,6 +52,11 @@ static const std::map<std::string, FnCreateI2CSensorDriver> I2cFactorySensor = {
         const char *driver_name) -> drvBase * {
        return new drvAhtx0(i2c, addr, mux_channel, driver_name);
      }},
+    {"aht21",
+     [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
+        const char *driver_name) -> drvBase * {
+       return new drvAhtx0(i2c, addr, mux_channel, driver_name);
+     }},
     {"am2301b",
      [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
         const char *driver_name) -> drvBase * {
@@ -182,6 +187,11 @@ static const std::map<std::string, FnCreateI2CSensorDriver> I2cFactorySensor = {
         const char *driver_name) -> drvBase * {
        return new drvEns160(i2c, addr, mux_channel, driver_name);
      }},
+    {"ens161",
+     [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
+        const char *driver_name) -> drvBase * {
+       return new drvEns160(i2c, addr, mux_channel, driver_name);
+     }},
     {"hdc302x",
      [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
         const char *driver_name) -> drvBase * {
@@ -233,6 +243,16 @@ static const std::map<std::string, FnCreateI2CSensorDriver> I2cFactorySensor = {
        return new drvLc709203f(i2c, addr, mux_channel, driver_name);
      }},
     {"lps3xhw",
+     [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
+        const char *driver_name) -> drvBase * {
+       return new drvLps3xhw(i2c, addr, mux_channel, driver_name);
+     }},
+    {"lps33hw",
+     [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
+        const char *driver_name) -> drvBase * {
+       return new drvLps3xhw(i2c, addr, mux_channel, driver_name);
+     }},
+    {"lps35hw",
      [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
         const char *driver_name) -> drvBase * {
        return new drvLps3xhw(i2c, addr, mux_channel, driver_name);
@@ -321,6 +341,11 @@ static const std::map<std::string, FnCreateI2CSensorDriver> I2cFactorySensor = {
        return new drvNau7802(i2c, addr, mux_channel, driver_name);
      }},
     {"pct2075",
+     [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
+        const char *driver_name) -> drvBase * {
+       return new drvPct2075(i2c, addr, mux_channel, driver_name);
+     }},
+    {"tc74a0",
      [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
         const char *driver_name) -> drvBase * {
        return new drvPct2075(i2c, addr, mux_channel, driver_name);
@@ -421,6 +446,11 @@ static const std::map<std::string, FnCreateI2CSensorDriver> I2cFactorySensor = {
        return new drvShtc3(i2c, addr, mux_channel, driver_name);
      }},
     {"si7021",
+     [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
+        const char *driver_name) -> drvBase * {
+       return new drvSi7021(i2c, addr, mux_channel, driver_name);
+     }},
+    {"sht20",
      [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
         const char *driver_name) -> drvBase * {
        return new drvSi7021(i2c, addr, mux_channel, driver_name);
