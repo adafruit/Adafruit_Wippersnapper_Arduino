@@ -190,10 +190,12 @@ void SleepController::WakeFromLightSleep() {
     WS_DEBUG_PRINTLN("[sleep] Re-enabled external components");
   }
 
-  // Turn display backlights back on, after any panel power rail is back up
+  // Re-initialize displays and redraw their last message, after any panel
+  // power rail is back up. A panel on a cut rail has reset, and the wake
+  // checkin skips unchanged display Adds, so this also turns them back on.
   if (Ws->_display_controller != nullptr) {
-    Ws->_display_controller->setBacklights(true);
-    WS_DEBUG_PRINTLN("[sleep] Display backlights on");
+    Ws->_display_controller->reinitFromLightSleep();
+    WS_DEBUG_PRINTLN("[sleep] Displays re-initialized");
   }
 
   // Re-initialize SD card if it was previously initialized
@@ -490,10 +492,13 @@ void SleepController::StartSleep() {
     WS_DEBUG_PRINTLNVAR(counter);
   }
 
-  // Turn display backlights off. Not gated on _has_ext_pwr_components: boards
-  // like the FunHouse have a backlight pin but no TFT power rail to cut.
+  // Turn displays off (backlight or OLED display-off). Not gated on
+  // _has_ext_pwr_components: boards like the FunHouse have a backlight pin
+  // but no TFT power rail to cut, and the QT Py ESP32-S3 keeps STEMMA QT
+  // powered. Runs before DisableExternalComponents() so an I2C OLED's bus is
+  // still powered for the display-off command.
   if (Ws->_display_controller != nullptr) {
-    WS_DEBUG_PRINTLN("[sleep] Turning off display backlights before sleep...");
+    WS_DEBUG_PRINTLN("[sleep] Turning off displays before sleep...");
     Ws->_display_controller->setBacklights(false);
   }
 
