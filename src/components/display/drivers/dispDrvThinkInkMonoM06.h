@@ -36,8 +36,10 @@ public:
 
   ~dispDrvThinkInkMonoM06() {
     if (_display) {
-      _display->clearBuffer();
-      _display->display();
+      if (!_skip_shutdown) {
+        _display->clearBuffer();
+        _display->display();
+      }
       delete _display;
       _display = nullptr;
     }

@@ -51,6 +51,7 @@ jobs:
           CI_BOARD: ${{ matrix.ci_board }}
           CI_JOB: ${{ matrix.ci_job }}
           LD_PATTERN: ${{ matrix.ld }}
+          LIMITS: ${{ matrix.limits }}
         run: |
           set -euo pipefail
           TOOLS="$RUNNER_TEMP/ws-tools"
@@ -84,6 +85,15 @@ jobs:
           ld=$(ls ${LD_PATTERN/#\~/$HOME})
           echo "ld=$ld" >> "$GITHUB_OUTPUT"
 
+          # Older commits don't have the limits script, and onboarding runs
+          # `git clean -fdx`, so keep a copy from HEAD with the tools.
+          limits=""
+          if [ -n "$LIMITS" ]; then
+            limits="$TOOLS/$(basename "$LIMITS")"
+            cp "$LIMITS" "$limits"
+          fi
+          echo "limits=$limits" >> "$GITHUB_OUTPUT"
+
       - name: Run Membrowse Onboard Action
         uses: membrowse/membrowse-action/onboard-action@1c76611a52b08b316352dbe51c3209b23262b01a  # v1.2.17
         with:
@@ -98,5 +108,6 @@ jobs:
           elf: membrowse-build/Wippersnapper_demo.ino.elf
           ld: ${{ steps.setup.outputs.ld }}
           skip_sections: ${{ matrix.skip_sections }}
+          limits: ${{ steps.setup.outputs.limits }}
           api_key: ${{ secrets.MEMBROWSE_API_KEY }}
           api_url: ${{ vars.MEMBROWSE_API_URL }}
