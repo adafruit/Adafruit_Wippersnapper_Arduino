@@ -815,10 +815,16 @@ bool DisplayHardware::beginI2cDisplay(ws_display_Add *msg) {
     drv = new dispDrvSh1107(i2c, addr, 0, driverName, msg->panel);
   } else if (strcasecmp(driverName, "charlcd") == 0) {
     drv = new dispDrvCharLcd(i2c, addr, 0, driverName, msg->panel);
-  } else if (strcasecmp(driverName, "7seg") == 0) {
-    drv = new dispDrv7Seg(i2c, addr, 0, driverName, msg->panel);
-  } else if (strcasecmp(driverName, "quadalphanum") == 0) {
-    drv = new dispDrvQuadAlphaNum(i2c, addr, 0, driverName, msg->panel);
+  } else if (strcasecmp(driverName, "HT16K33") == 0) {
+    if (strcasecmp(msg->panel, "4digit-7seg") == 0) {
+      drv = new dispDrv7Seg(i2c, addr, 0, driverName, msg->panel);
+    } else if (strcasecmp(msg->panel, "quadalphanum") == 0) {
+      drv = new dispDrvQuadAlphaNum(i2c, addr, 0, driverName, msg->panel);
+    } else {
+      WS_DEBUG_PRINT("[display] ERROR: Unsupported HT16K33 panel: ");
+      WS_DEBUG_PRINTLNVAR(msg->panel);
+      return false;
+    }
   } else {
     WS_DEBUG_PRINT("[display] ERROR: Unsupported I2C display driver: ");
     WS_DEBUG_PRINTLNVAR(driverName);
