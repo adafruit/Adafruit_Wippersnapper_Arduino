@@ -491,34 +491,6 @@ void DisplayController::update(int32_t rssi, bool is_connected) {
 }
 
 /*!
-    @brief  Turns every display's panel on or off (backlight for TFTs, a
-            display on/off command for OLEDs), e.g. off before sleep and
-            back on after a light-sleep wake.
-    @param  on  True to turn the panels on, False to turn them off.
-*/
-void DisplayController::setBacklights(bool on) {
-  for (uint8_t i = 0; i < _num_displays; i++) {
-    if (_displays[i]) {
-      _displays[i]->setPower(on);
-    }
-  }
-}
-
-/*!
-    @brief  Re-initializes every display after a light-sleep wake and
-            redraws its status bar and last message. Panels on a power rail
-            cut during sleep have reset, and the wake checkin skips
-            unchanged display Adds. Errors are published per display.
-*/
-void DisplayController::reinitFromLightSleep() {
-  for (uint8_t i = 0; i < _num_displays; i++) {
-    if (_displays[i]) {
-      _displays[i]->reinitFromLightSleep(Ws->_configV2.aio_user);
-    }
-  }
-}
-
-/*!
     @brief  Finds a display by its interface descriptor (SPI CS pin or I2C
             address), so identical components on different pins are
             distinct displays.
