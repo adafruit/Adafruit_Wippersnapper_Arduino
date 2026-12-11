@@ -53,6 +53,12 @@
 #define STATUS_DOTSTAR_NUM 5                     ///< Number of DotStar LEDs
 #define STATUS_DOTSTAR_COLOR_ORDER DOTSTAR_GBR   ///< DotStar Color Order
 #define USE_PSRAM ///< Board has PSRAM, use it for dynamic memory allocation
+// The variant declares TFT_BACKLIGHT (GPIO21) as a static const, which
+// #if defined() can't see. Defining it to itself (the core's LED_BUILTIN
+// idiom) makes those checks fire while keeping the variant's value.
+#ifndef TFT_BACKLIGHT
+#define TFT_BACKLIGHT TFT_BACKLIGHT ///< TFT backlight pin, from the variant
+#endif
 #elif defined(ARDUINO_METRO_ESP32S2)
 #define BOARD_ID "metroesp32s2"
 #define USE_TINYUSB
@@ -198,6 +204,12 @@
 #define STATUS_NEOPIXEL_PIN PIN_NEOPIXEL
 #define STATUS_NEOPIXEL_NUM 1
 #define USE_PSRAM ///< Board has PSRAM, use it for dynamic memory allocation
+// The variant declares NEOPIXEL_POWER (GPIO2) as a static const, which
+// #if defined() can't see. Defining it to itself (the core's LED_BUILTIN
+// idiom) makes those checks fire while keeping the variant's value.
+#ifndef NEOPIXEL_POWER
+#define NEOPIXEL_POWER NEOPIXEL_POWER ///< NeoPixel power pin, from the variant
+#endif
 #elif defined(ARDUINO_FEATHER_ESP32)
 #define BOARD_ID "feather-esp32"
 #define USE_LITTLEFS

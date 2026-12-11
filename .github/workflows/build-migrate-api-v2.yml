@@ -1717,6 +1717,31 @@ jobs:
           PRETTYNAME: "Adafruit.io WipperSnapper Library"
         run: bash ci/doxy_gen_and_deploy.sh
 
+  # Fails when WS tests a name with the preprocessor (#if defined(X), #ifdef X,
+  # #ifndef X, #if X) that a build target's board variant declares only as a C++
+  # constant: the test is then always false on that board. No compile; it fetches
+  # only boards.txt/platform.txt/variants/ of each core. See the script's docstring.
+  preproc-const-check:
+    name: 🔎Preprocessor checks vs variant constants
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/checkout@v7
+        with:
+          repository: adafruit/ci-arduino
+          ref: ${{ env.CI_ARDUINO_REF }}
+          path: ci
+      - name: Check every build target's variant
+        run: |
+          yq -o=json 'explode(.)' .github/workflows/build-migrate-api-v2.yml > "$RUNNER_TEMP/workflow.json"
+          python3 .github/scripts/check_preproc_consts.py \
+            --workflow "$RUNNER_TEMP/workflow.json" \
+            --all-platforms ci/all_platforms.py \
+            --build-platform ci/build_platform.py \
+            --cores-dir "$RUNNER_TEMP/cores"
+
   # Mirrors the v1 workflow: release-migrate-api-v2.yml attaches the contents
   # of `build-files` to the draft release; `build-files-dev` is not released.
   merge-job-build-files:
