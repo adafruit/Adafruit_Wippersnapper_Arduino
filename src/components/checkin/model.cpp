@@ -14,8 +14,14 @@
  */
 #include "model.h"
 #if defined(ARDUINO_ARCH_ESP32)
+#include <esp_arduino_version.h>
+#if ESP_ARDUINO_VERSION_MAJOR >= 4
+// ESP-IDF 6 ships mbedTLS 4, which drops the legacy mbedtls/sha256.h API
+#include <SHA2Builder.h>
+#else
 #include "mbedtls/sha256.h"
-#elif defined(ARDUINO_ARCH_RP2350)
+#endif
+#elif defined(ARDUINO_ARCH_RP2040) // RP2040 and RP2350
 #include <bearssl/bearssl_hash.h>
 #endif
 
@@ -51,9 +57,16 @@ static uint64_t typeBit(pb_size_t type) {
     @returns True if hashed, False if hashing is unsupported or failed.
 */
 static bool sha256(const uint8_t *data, size_t len, uint8_t *out) {
-#if defined(ARDUINO_ARCH_ESP32)
+#if defined(ARDUINO_ARCH_ESP32) && ESP_ARDUINO_VERSION_MAJOR >= 4
+  SHA2Builder sha(SHA2_256_HASH_SIZE);
+  sha.begin();
+  sha.add(data, len);
+  sha.calculate();
+  sha.getBytes(out);
+  return true;
+#elif defined(ARDUINO_ARCH_ESP32)
   return mbedtls_sha256(data, len, out, 0) == 0;
-#elif defined(ARDUINO_ARCH_RP2350)
+#elif defined(ARDUINO_ARCH_RP2040) // RP2040 and RP2350
   br_sha256_context ctx;
   br_sha256_init(&ctx);
   br_sha256_update(&ctx, data, len);
@@ -318,7 +331,7 @@ bool CheckinModel::cbSetupResponse(pb_istream_t *stream,
   if (model->_adds_pass == ADDS_PASS_EXPANDERS)
     return true;
 
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   // sleep_config.ext0s is a callback field, decode it into the sleep model
   if (Ws->_sleep_controller != nullptr)
     Ws->_sleep_controller->GetModel()->SetupExt0Decode(&response->sleep_config);
@@ -376,7 +389,7 @@ float CheckinModel::GetReferenceVoltage() {
     @brief  Configures sleep controller based on checkin response.
 */
 void CheckinModel::configureSleep() {
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   // Process sleep configuration if present
   if (IsSleepEnabled()) {
     ws_sleep_SleepConfig *sleep_cfg = GetSleepConfig();
