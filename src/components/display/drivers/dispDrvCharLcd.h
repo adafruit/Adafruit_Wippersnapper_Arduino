@@ -48,6 +48,8 @@ public:
   */
   ~dispDrvCharLcd() {
     if (_lcd) {
+      if (!_skip_shutdown)
+        setPower(false);
       delete _lcd;
       _lcd = nullptr;
     }
@@ -97,6 +99,27 @@ public:
       _lcd->setBacklight(LOW);
     }
     _enable_backlight = enable_backlight;
+  }
+
+  /*!
+      @brief    Turns the character LCD on or off. The backlight is on the
+                I2C backpack, not a GPIO pin, so this overrides the base
+                class backlight pin handling. The LCD keeps its text while
+                off, so turning it back on restores the last message.
+      @param    on
+                  True to turn the LCD on, False to turn it off.
+  */
+  void setPower(bool on) override {
+    if (_lcd == nullptr)
+      return;
+    if (on) {
+      _lcd->display();
+      if (_enable_backlight)
+        _lcd->setBacklight(HIGH);
+    } else {
+      _lcd->noDisplay();
+      _lcd->setBacklight(LOW);
+    }
   }
 
   /*!
