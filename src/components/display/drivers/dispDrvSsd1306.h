@@ -49,7 +49,7 @@ public:
   ~dispDrvSsd1306() {
     if (_display != nullptr) {
       if (!_skip_shutdown)
-        _display->ssd1306_command(SSD1306_DISPLAYOFF);
+        setPower(false);
       delete _display;
       _display = nullptr;
     }

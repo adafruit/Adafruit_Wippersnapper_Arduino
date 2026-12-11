@@ -48,7 +48,7 @@ public:
       if (!_skip_shutdown) {
         _display->clearDisplay();
         _display->display();
-        _display->oled_command(SH110X_DISPLAYOFF);
+        setPower(false);
       }
       delete _display;
       _display = nullptr;
