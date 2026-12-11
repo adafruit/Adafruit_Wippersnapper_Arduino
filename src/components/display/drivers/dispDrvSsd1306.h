@@ -49,7 +49,7 @@ public:
   ~dispDrvSsd1306() {
     if (_display != nullptr) {
       if (!_skip_shutdown)
-        _display->ssd1306_command(SSD1306_DISPLAYOFF);
+        setPower(false);
       delete _display;
       _display = nullptr;
     }
@@ -137,6 +137,21 @@ public:
       _display->print(message[i]);
       _display->display();
     }
+  }
+
+  /*!
+      @brief    Turns the SSD1306 panel on or off. The panel keeps its RAM
+                while off, so turning it back on restores the last frame.
+      @param    on
+                  True to turn the panel on, False to turn it off.
+  */
+  void setPower(bool on) override {
+    if (_display == nullptr)
+      return;
+    if (on)
+      _display->ssd1306_command(SSD1306_DISPLAYON);
+    else
+      _display->ssd1306_command(SSD1306_DISPLAYOFF);
   }
 
 protected:
