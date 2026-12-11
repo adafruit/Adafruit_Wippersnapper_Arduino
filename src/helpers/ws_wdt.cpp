@@ -15,8 +15,8 @@
 
 #include "ws_wdt.h"
 
-// Static member definitions for RP2350 sleep callback
-#ifdef ARDUINO_ARCH_RP2350
+// Static member definitions for the legacy RP2350 sleep callback
+#ifdef WS_RP2350_LEGACY_SLEEP
 volatile bool ws_wdt::_awake = false;
 
 void ws_wdt::wakeCallback() { _awake = true; }
@@ -26,7 +26,7 @@ void ws_wdt::wakeCallback() { _awake = true; }
     @brief  Constructor for the watchdog timer wrapper class.
 */
 ws_wdt::ws_wdt() {
-#ifdef ARDUINO_ARCH_RP2350
+#ifdef WS_RP2350_LEGACY_SLEEP
   _did_wake_from_sleep = false;
   _is_sleep_cfg_timer = false;
   _max_sleep_period_ms = 0;
@@ -44,7 +44,7 @@ ws_wdt::ws_wdt() {
     @brief  Destructor for the watchdog timer wrapper class.
 */
 ws_wdt::~ws_wdt() {
-#ifdef ARDUINO_ARCH_RP2350
+#ifdef WS_RP2350_LEGACY_SLEEP
   _did_wake_from_sleep = false;
   _is_sleep_cfg_timer = false;
   _max_sleep_period_ms = 0;
@@ -146,8 +146,8 @@ void ws_wdt::feed() {
 #endif
 }
 
-// Advanced Sleep API for RP2350
-#ifdef ARDUINO_ARCH_RP2350
+// Legacy RP2350 sleep API (SleepyDog without the RP sleep API)
+#ifdef WS_RP2350_LEGACY_SLEEP
 
 /*!
     @brief  Registers an AON timer wakeup source for the RP2350.

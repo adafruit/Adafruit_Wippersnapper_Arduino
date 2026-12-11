@@ -14,7 +14,7 @@
  */
 #include "controller.h"
 #include "components/digital/hardware.h"
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
 
 /*!
     @brief  Sleep controller constructor
@@ -116,6 +116,12 @@ bool SleepController::handleSleepConfig(ws_sleep_SleepConfig *msg,
   } else {
     WS_DEBUG_PRINTLN("[sleep] WARNING: Unsupported sleep mode");
   }
+  // A failed config arms no wakeup source: stay awake rather than enter a
+  // sleep that fails at once or, in deep sleep, never wakes
+  if (!res) {
+    WS_DEBUG_PRINTLN("[sleep] Sleep config failed, staying awake.");
+    _sleep_enabled = false;
+  }
 
   WS_DEBUG_PRINTLN("[sleep] Sleep configuration complete.");
   WS_DEBUG_PRINT("Sleep Enabled: ");
@@ -129,16 +135,32 @@ bool SleepController::handleSleepConfig(ws_sleep_SleepConfig *msg,
             wakeup cause and re-registers the RTC timer if applicable.
 */
 void SleepController::WakeFromLightSleep() {
+#ifdef WS_RP_SLEEP
+  // Before anything uses the board's LED, which is wired to the WiFi chip on
+  // a Pico W / Pico 2 W
+  _sleep_hardware->RadioOn();
+#endif
   Serial.begin(115200);
   // USB re-enumeration after light sleep (TinyUSB boards) is handled by the
   // detach/attach around the sleep in StartSleep()
 
   // Refresh the cached sleep wakeup cause from hardware
   _sleep_hardware->GetSleepWakeupCause();
+#ifdef WS_RP_SLEEP
+  // Only called after StartSleep() returned: a light sleep wake, or a sleep
+  // that failed. Either way restore what StartSleep() turned off.
+  if (DidWakeFromSleep()) {
+    WS_DEBUG_PRINT("[sleep] Woke up from light sleep, reason: ");
+    WS_DEBUG_PRINTLNVAR(GetWakeupReasonName());
+  } else {
+    WS_DEBUG_PRINTLN("[sleep] Sleep failed, resuming");
+  }
+#else
   // Verify that we woke up from light sleep
   if (!DidWakeFromSleep() || (GetPrvSleepMode() != ws_sleep_SleepMode_S_LIGHT))
     return;
   WS_DEBUG_PRINTLN("[sleep] Woke up from light sleep!");
+#endif
 
 #if defined(ARDUINO_ARCH_ESP32) && !(defined(CONFIG_IDF_TARGET_ESP32C3) ||     \
                                      defined(CONFIG_IDF_TARGET_ESP32C5) ||     \
@@ -281,6 +303,30 @@ bool SleepController::ConfigureSleep(const ws_sleep_SleepConfig *msg) {
     if (!rc) {
       WS_DEBUG_PRINTLN("[sleep] ERROR: Failed to set timer wakeup");
     }
+#elif defined(WS_RP_SLEEP)
+    // A pin wake configured with the timer: wake on whichever comes first
+    int rp_pin = -1;
+    bool rp_level = false;
+    ws_digital_Direction rp_pull = ws_digital_Direction_D_INPUT;
+    if (_sleep_model->HasExt0()) {
+      const ws_sleep_Ext0Config *ext0 = _sleep_model->GetExt0Config();
+      // Publishes a component error if the pin can't be used
+      if (!getExt0PinPullDirection(ext0->pin, &rp_pull)) {
+        return false;
+      }
+      rp_pin = (int)WsPinNameToNum(ext0->pin);
+      rp_level = ext0->level;
+      WS_DEBUG_PRINT("[sleep] Pin wakeup also set on pin ");
+      WS_DEBUG_PRINTLNVAR(ext0->pin);
+    }
+    const char *err = _sleep_hardware->RegisterRpWakeup(
+        msg->timer.duration * 1000UL, rp_pin, rp_level, rp_pull);
+    rc = (err == nullptr);
+    if (!rc) {
+      WS_DEBUG_PRINT("[sleep] ERROR: Timer wakeup refused: ");
+      WS_DEBUG_PRINTLNVAR(err);
+      Ws->error_handler->publishDeviceError(err);
+    }
 #else
     Ws->_wdt->registerTimerWakeup(msg->timer.duration * 1000);
     rc = true;
@@ -307,6 +353,20 @@ bool SleepController::ConfigureSleep(const ws_sleep_SleepConfig *msg) {
                                              pull_direction);
     if (!rc) {
       WS_DEBUG_PRINTLN("[sleep] ERROR: Failed to set ext0 wakeup");
+    }
+#elif defined(WS_RP_SLEEP)
+    {
+      // Resolve the pin name the same way the Digital/Analog controllers do,
+      // already validated by getExt0PinPullDirection()
+      const char *err = _sleep_hardware->RegisterRpWakeup(
+          0, (int)WsPinNameToNum(ext0->pin), ext0->level, pull_direction);
+      rc = (err == nullptr);
+      if (!rc) {
+        WS_DEBUG_PRINT("[sleep] ERROR: Pin wakeup refused: ");
+        WS_DEBUG_PRINTLNVAR(err);
+        Ws->error_handler->publishComponentError(ext0->pin, err);
+        return false;
+      }
     }
 #else
     {
@@ -427,6 +487,8 @@ bool SleepController::DidWakeFromSleep() {
   // so we assume we're locked unless overridden by boot button or Enter message
   esp_sleep_source_t wake_source = _sleep_hardware->GetEspSleepSource();
   woke_from_sleep = wake_source != ESP_SLEEP_WAKEUP_UNDEFINED;
+#elif defined(WS_RP_SLEEP)
+  woke_from_sleep = _sleep_hardware->DidWakeFromSleep();
 #else
   // RP2350 doesn't track wake cause but does internally track if we slept or
   // not
@@ -469,10 +531,6 @@ bool SleepController::publishMsgGoodnight() {
     @brief  Enters the configured sleep mode.
 */
 void SleepController::StartSleep() {
-  // DEBUG: D13 OFF before sleep
-  pinMode(13, OUTPUT);
-  digitalWrite(13, LOW);
-
   // Set current time before entering sleep
   _sleep_hardware->SetSleepEnterTime();
 
@@ -512,6 +570,14 @@ void SleepController::StartSleep() {
     }
 #endif
     esp_deep_sleep_start();
+#elif defined(WS_RP_SLEEP)
+#ifdef USE_STATUS_LED
+    digitalWrite(STATUS_LED_PIN, LOW);
+#endif
+    // Does not return on success: the board reboots on wake
+    int rc = _sleep_hardware->StartRpSleep();
+    WS_DEBUG_PRINT("[sleep] ERROR: Deep sleep failed: ");
+    WS_DEBUG_PRINTLNVAR(Watchdog.sleepErrorString(rc));
 #else
     WS_DEBUG_PRINTLN("[sleep] ERROR: RP2350 does not support deep sleep mode, "
                      "cannot enter deep sleep.");
@@ -547,6 +613,15 @@ void SleepController::StartSleep() {
     if (err != ESP_OK) {
       WS_DEBUG_PRINT("[sleep] WARNING: Failed light sleep start: ");
       WS_DEBUG_PRINTLNVAR(esp_err_to_name(err));
+    }
+#elif defined(WS_RP_SLEEP)
+#ifdef USE_STATUS_LED
+    digitalWrite(STATUS_LED_PIN, LOW);
+#endif
+    int rc = _sleep_hardware->StartRpSleep();
+    if (rc != SLEEPYDOG_OK) {
+      WS_DEBUG_PRINT("[sleep] ERROR: Light sleep failed: ");
+      WS_DEBUG_PRINTLNVAR(Watchdog.sleepErrorString(rc));
     }
 #else
 // Start light sleep using sleepydog for RP2350
@@ -604,7 +679,15 @@ void SleepController::HandleNetFSMFailure() {
 #else
   const char *ext0_pin_name = nullptr;
 #endif
-  if (ext0_pin_name != nullptr) {
+  bool rearm_rp_pin = false;
+#ifdef WS_RP_SLEEP
+  // Light sleep keeps RAM, so the pin wakeup armed by the last config is
+  // still stored: sleep again on it as is
+  rearm_rp_pin = _sleep_hardware->HasRpWakePin();
+#endif
+  if (rearm_rp_pin) {
+    _sleep_enabled = true;
+  } else if (ext0_pin_name != nullptr) {
 #ifdef ARDUINO_ARCH_ESP32
     // Re-arm the last known ext0 configuration directly from RTC memory. No
     // Digital/Analog pins are configured yet (we never checked in), so the
@@ -620,7 +703,9 @@ void SleepController::HandleNetFSMFailure() {
     if (!_sleep_hardware->RegisterExt0Wakeup(
             ext0_pin, _sleep_hardware->GetEspSleepExt0Level(),
             _sleep_hardware->GetEspSleepExt0PullDirection())) {
-      WS_DEBUG_PRINTLN("[sleep] ERROR: Failed to re-arm ext0 wakeup");
+      // Sleeping now would never wake (deep) or return at once (light)
+      Ws->haltErrorV2(
+          "[sleep] ERROR: Failed to re-arm ext0 wakeup, rebooting soon...");
     }
 #endif
   } else {
@@ -636,7 +721,15 @@ void SleepController::HandleNetFSMFailure() {
     }
     // Configure sleep mode (sleep_enabled=true to re-enter sleep after FSM
     // failure)
-    handleSleepConfig(&msg_sleep_cfg, true);
+    if (!handleSleepConfig(&msg_sleep_cfg, true)) {
+      Ws->haltErrorV2(
+          "[sleep] ERROR: Failed to re-arm timer wakeup, rebooting soon...");
+    }
+  }
+  // The wake enable pin overrides sleep: stay awake, the caller retries
+  if (!_sleep_enabled) {
+    WS_DEBUG_PRINTLN("[sleep] Sleep disabled, retrying the connection awake");
+    return;
   }
   // Enter sleep mode
   StartSleep();
@@ -680,4 +773,4 @@ const char *SleepController::GetLogFilename() {
   return _sleep_hardware->GetLogFilename();
 }
 
-#endif // ARDUINO_ARCH_ESP32 || ARDUINO_ARCH_RP2350
+#endif // WS_SLEEP
