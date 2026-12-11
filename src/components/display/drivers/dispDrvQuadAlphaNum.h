@@ -49,6 +49,8 @@ public:
   */
   ~dispDrvQuadAlphaNum() {
     if (_alpha4) {
+      if (!_skip_shutdown)
+        setPower(false);
       delete _alpha4;
       _alpha4 = nullptr;
     }
@@ -94,6 +96,21 @@ public:
       return;
     }
     _alpha4->setBrightness(b);
+  }
+
+  /*!
+      @brief    Turns the quad alphanumeric display on or off. The LEDs are
+                driven by the HT16K33 backpack, not a backlight pin, so this
+                overrides the base class backlight pin handling. The HT16K33
+                keeps its display RAM while off, so turning it back on
+                restores the last message.
+      @param    on
+                  True to turn the display on, False to turn it off.
+  */
+  void setPower(bool on) override {
+    if (_alpha4 == nullptr)
+      return;
+    _alpha4->setDisplayState(on);
   }
 
   /*!
