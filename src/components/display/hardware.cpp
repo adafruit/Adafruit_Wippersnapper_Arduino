@@ -243,14 +243,14 @@ DisplayHardware::EpdBitBangReadRegister(uint8_t cmd,
                                         ws_display_SpiDescriptor *config) {
   int16_t mosi =
       parsePin(config->spi.has_pin_mosi ? config->spi.pin_mosi : nullptr);
-  if (mosi < 0)
-    mosi = MOSI;
   int16_t sck = parsePin(config->spi.pin_sck);
-  if (sck < 0)
-    sck = SCK;
   int16_t cs = parsePin(config->spi.has_pin_cs ? config->spi.pin_cs : nullptr);
   int16_t dc = parsePin(config->pin_dc);
   int16_t rst = parsePin(config->has_pin_rst ? config->pin_rst : nullptr);
+  if (mosi < 0 || sck < 0 || cs < 0 || dc < 0 || rst < 0) {
+    WS_DEBUG_PRINTLN("[display] ERROR: EPD bit-bang probe missing SPI pin(s)!");
+    return 0x00;
+  }
 
   pinMode(mosi, OUTPUT);
   pinMode(sck, OUTPUT);
