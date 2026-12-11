@@ -53,6 +53,8 @@ public:
   */
   ~dispDrv7Seg() {
     if (_matrix) {
+      if (!_skip_shutdown)
+        setPower(false);
       delete _matrix;
       _matrix = nullptr;
     }
@@ -104,6 +106,21 @@ public:
       return;
     }
     _matrix->setBrightness(b);
+  }
+
+  /*!
+      @brief    Turns the 7-segment display on or off. The LEDs are driven by
+                the HT16K33 backpack, not a backlight pin, so this overrides
+                the base class backlight pin handling. The HT16K33 keeps its
+                display RAM while off, so turning it back on restores the last
+                message.
+      @param    on
+                  True to turn the display on, False to turn it off.
+  */
+  void setPower(bool on) override {
+    if (_matrix == nullptr)
+      return;
+    _matrix->setDisplayState(on);
   }
 
   /*!
