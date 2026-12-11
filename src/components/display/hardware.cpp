@@ -243,9 +243,11 @@ DisplayHardware::EpdBitBangReadRegister(uint8_t cmd,
                                         ws_display_SpiDescriptor *config) {
   int16_t mosi =
       parsePin(config->spi.has_pin_mosi ? config->spi.pin_mosi : nullptr);
-  int16_t miso =
-      parsePin(config->spi.has_pin_miso ? config->spi.pin_miso : nullptr);
+  if (mosi < 0)
+    mosi = MOSI;
   int16_t sck = parsePin(config->spi.pin_sck);
+  if (sck < 0)
+    sck = SCK;
   int16_t cs = parsePin(config->spi.has_pin_cs ? config->spi.pin_cs : nullptr);
   int16_t dc = parsePin(config->pin_dc);
   int16_t rst = parsePin(config->has_pin_rst ? config->pin_rst : nullptr);
@@ -279,15 +281,16 @@ DisplayHardware::EpdBitBangReadRegister(uint8_t cmd,
     digitalWrite(sck, LOW);
   }
 
-  // Switch read pin to input
-  pinMode(miso, INPUT_PULLUP);
+  // EPD panels share one bidirectional data line on MOSI, so switch MOSI
+  // to input to read the response (matches Adafruit_Marquee detectSSD1680)
+  pinMode(mosi, INPUT_PULLUP);
   digitalWrite(dc, HIGH);
 
   // Read response
   uint8_t status = 0;
   for (int i = 0; i < 8; i++) {
     status <<= 1;
-    if (digitalRead(miso))
+    if (digitalRead(mosi))
       status |= 1;
     digitalWrite(sck, HIGH);
     digitalWrite(sck, LOW);
@@ -437,10 +440,9 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
     _drvDisp = nullptr;
   }
 
-  // MagTag hardware auto-detection (requires SPI probing)
+  // MagTag (Adafruit PID 4800) hardware auto-detection (requires SPI probing)
   const char *driver = msg->driver;
-  if (strncmp(_name, "eink-magtag", sizeof("eink-magtag") - 1) == 0 &&
-      strlen(driver) == 0) {
+  if (strcmp(_name, "adafruit-4800") == 0 && strlen(driver) == 0) {
     if (EpdBitBangReadRegister(0x71, spi_epd_config) == 0xFF) {
       driver = "SSD1680";
     } else {
