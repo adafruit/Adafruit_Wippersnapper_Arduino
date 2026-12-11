@@ -7,7 +7,7 @@
  * please support Adafruit and open-source hardware by purchasing
  * products from Adafruit!
  *
- * Copyright (c) Brent Rubell for Adafruit Industries 2025
+ * Copyright (c) Brent Rubell for Adafruit Industries 2025-2026
  *
  * MIT license, all text here must be included in any redistribution.
  *
@@ -69,6 +69,8 @@ public:
     }
     if (!_display->begin(SSD1306_SWITCHCAPVCC, _address))
       return false;
+    // Apply rotation (0-3, 90deg clockwise increments)
+    _display->setRotation(_rotation);
     // Clear the buffer
     _display->clearDisplay();
     // Configure the text size and color
