@@ -92,8 +92,7 @@ public:
     }
     // TODO: once the backlight routes through the digital/pwm controllers
     // (see begin()), release it there instead of driving the pin directly.
-    if (_pin_bl >= 0)
-      digitalWrite(_pin_bl, _bl_active_low ? HIGH : LOW);
+    setBacklight(false);
     // Release the owned power rail (display Remove/replace deletes the driver,
     // so the panel powers down with it). Pass-through pins never reach here.
     if (_pin_power >= 0)
@@ -172,9 +171,8 @@ public:
     // brightness) from the broker. The display Add no longer carries a
     // backlight (Wippersnapper_Protobuf#247), so the pin would be added as
     // its own digital/pwm component and this driver would stop owning it.
-    if (_pin_bl >= 0) {
-      pinMode(_pin_bl, OUTPUT);
-      digitalWrite(_pin_bl, _bl_active_low ? LOW : HIGH);
+    if (hasBacklight()) {
+      setBacklight(true);
       WS_DEBUG_PRINTLN("[display] Backlight ON");
     }
 

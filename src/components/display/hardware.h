@@ -62,6 +62,8 @@ public:
   ~DisplayHardware();
   bool begin(ws_display_Add *addMsg);
   void skipShutdownOnDelete();
+  void setPower(bool on);
+  bool reinitFromLightSleep(const char *aio_user);
   bool write(ws_display_Write *msg);
   const char *getName();
   ws_display_Add getAddMsg();
@@ -79,8 +81,11 @@ protected:
   ws_display_DisplayClass _class = ws_display_DisplayClass_DC_UNSPECIFIED;
   /// Active concrete display driver.
   dispDrvBase *_drvDisp = nullptr;
+  /// Store the add message for interface descriptor.
   ws_display_Add _addMsg = ws_display_Add_init_default;
-  ///< Store the add message for interface descriptor
+  /// Copy of the last message, used by reinitFromLightSleep() during light
+  /// sleep to restore the message to the display.
+  char *_last_message = nullptr;
 
   bool beginSpiTft(ws_display_Add *msg);
   bool beginSpiEpd(ws_display_Add *msg);

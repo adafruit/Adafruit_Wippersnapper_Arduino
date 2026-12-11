@@ -27,6 +27,10 @@ DisplayHardware::~DisplayHardware() {
     delete _drvDisp;
     _drvDisp = nullptr;
   }
+  if (_last_message) {
+    free(_last_message);
+    _last_message = nullptr;
+  }
 }
 
 /*!
@@ -37,6 +41,54 @@ DisplayHardware::~DisplayHardware() {
 void DisplayHardware::skipShutdownOnDelete() {
   if (_drvDisp)
     _drvDisp->skipShutdownOnDelete();
+}
+
+/*!
+    @brief  Turns this display's panel on or off (backlight for TFTs, a
+            display on/off command for OLEDs). Does nothing if the display
+            has no driver.
+    @param  on  True to turn the panel on, False to turn it off.
+*/
+void DisplayHardware::setPower(bool on) {
+  if (_drvDisp)
+    _drvDisp->setPower(on);
+}
+
+/*!
+    @brief  Re-initializes this display after a light-sleep wake and
+            redraws its status bar and last message. A panel on a power
+            rail cut during sleep has reset and lost its setup; the wake
+            checkin skips an unchanged display Add, so it is re-created
+            here from the stored Add message. EPDs are skipped: e-ink keeps
+            its image without power, and a re-begin would force a slow
+            full refresh on every wake.
+    @param  aio_user  Adafruit IO username to draw on the status bar.
+    @return True if the display was re-initialized (or skipped), False if
+            the driver failed to begin.
+*/
+bool DisplayHardware::reinitFromLightSleep(const char *aio_user) {
+  if (_class == ws_display_DisplayClass_DC_EPD)
+    return true;
+
+  // The panel has already reset, don't send it blank/off commands
+  if (_drvDisp) {
+    _drvDisp->skipShutdownOnDelete();
+    delete _drvDisp;
+    _drvDisp = nullptr;
+  }
+
+  // Same driver begin() as a fresh Add, which clears the panel
+  if (!begin(&_addMsg)) {
+    publishAndLogError(
+        F("[display] ERROR: Failed to re-initialize display after light "
+          "sleep"));
+    return false;
+  }
+
+  drawStatusBar(aio_user);
+  if (_last_message != nullptr)
+    _drvDisp->writeMessage(_last_message);
+  return true;
 }
 
 /*!
@@ -89,7 +141,10 @@ bool DisplayHardware::begin(ws_display_Add *addMsg) {
     return false;
   }
 
-  _addMsg = *addMsg; // Store the add message for potential future reference
+  // Store the add message for potential future reference.
+  // reinitFromLightSleep() passes &_addMsg back in, so skip the self-copy.
+  if (addMsg != &_addMsg)
+    _addMsg = *addMsg;
   snprintf(_name, sizeof(_name), "%s", addMsg->name ? addMsg->name : "");
   _class = addMsg->type;
 
@@ -191,23 +246,27 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
 
   // The display Add carries no backlight since Wippersnapper_Protobuf#247,
   // so an on-board backlight comes from the board (ws_boards.h / variant).
+  // Boards without one leave bl_pin at -1 and the driver has no backlight.
+  int16_t bl_pin = -1;
+  bool bl_active_low = false;
 #if defined(TFT_BACKLITE)
-  _drvDisp->setBacklightPin(TFT_BACKLITE);
+  bl_pin = TFT_BACKLITE;
 #elif defined(TFT_BACKLIGHT)
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT);
+  bl_pin = TFT_BACKLIGHT;
 #elif defined(FH_TFT_BACKLIGHT)
   // This is a patch for FunHouse as the backlight defined in the vairant is a
   // static const, not a define
-  _drvDisp->setBacklightPin(FH_TFT_BACKLIGHT);
+  bl_pin = FH_TFT_BACKLIGHT;
 #elif defined(TFT_BACKLIGHT_PIN)
   // Backlight pin from ws_boards.h, optionally active-low (e.g. the LilyGO
   // T-Dongle C5 drives LCD_BL LOW = on)
+  bl_pin = TFT_BACKLIGHT_PIN;
 #if defined(TFT_BACKLIGHT_ACTIVE_LOW)
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT_PIN, true);
-#else
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT_PIN);
+  bl_active_low = true;
 #endif
 #endif
+  if (bl_pin != -1)
+    _drvDisp->setBacklightPin(bl_pin, bl_active_low);
 
   _drvDisp->setWidth(config->width);
   _drvDisp->setHeight(config->height);
@@ -865,6 +924,11 @@ bool DisplayHardware::write(ws_display_Write *msg) {
   WS_DEBUG_PRINT("[display] Writing message: ");
   WS_DEBUG_PRINTLNVAR(msg->content.message);
   _drvDisp->writeMessage(msg->content.message);
+
+  // Keep a heap copy so reinitFromLightSleep() can redraw it after a wake
+  if (_last_message)
+    free(_last_message);
+  _last_message = strdup(msg->content.message);
   return true;
 }
 
