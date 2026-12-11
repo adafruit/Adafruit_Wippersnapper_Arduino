@@ -817,8 +817,10 @@ bool DisplayHardware::beginI2cDisplay(ws_display_Add *msg) {
     drv = new dispDrvCharLcd(i2c, addr, 0, driverName, msg->panel);
   } else if (strcasecmp(driverName, "HT16K33") == 0) {
     if (strcasecmp(msg->panel, "4digit-7seg") == 0) {
+      WS_DEBUG_PRINTLN("[display] Driver: HT16K33, panel: 4digit-7seg");
       drv = new dispDrv7Seg(i2c, addr, 0, driverName, msg->panel);
     } else if (strcasecmp(msg->panel, "quadalphanum") == 0) {
+      WS_DEBUG_PRINTLN("[display] Driver: HT16K33, panel: quadalphanum");
       drv = new dispDrvQuadAlphaNum(i2c, addr, 0, driverName, msg->panel);
     } else {
       WS_DEBUG_PRINT("[display] ERROR: Unsupported HT16K33 panel: ");
@@ -853,6 +855,10 @@ bool DisplayHardware::beginI2cDisplay(ws_display_Add *msg) {
     drv->ConfigureCharLcd(cfg->rows, cfg->columns, true);
   } else if (config == ws_display_Add_config_led_tag) {
     ws_display_LedBackpackConfig *cfg = &msg->config.config_led;
+    WS_DEBUG_PRINT("[display] LED backpack config: brightness=");
+    WS_DEBUG_PRINTVAR(cfg->brightness);
+    WS_DEBUG_PRINT(" alignment=");
+    WS_DEBUG_PRINTLNVAR((uint32_t)cfg->alignment);
     drv->ConfigureI2CBackpack(cfg->brightness, cfg->alignment);
   } else {
     WS_DEBUG_PRINTLN(
