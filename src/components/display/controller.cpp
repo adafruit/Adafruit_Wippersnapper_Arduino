@@ -166,9 +166,11 @@ static bool resolveEpdDefaults(ws_display_Add *msg, const char *name) {
 
   ws_display_EPDConfig *config = &msg->config.config_epd;
 
-  // MagTag auto-detection is handled at hardware level (needs SPI probing),
-  // but we can still set mode default
-  if (strcmp(name, "eink-magtag") == 0) {
+  // MagTag (Adafruit PID 4800) auto-detection is handled at hardware level
+  // (needs SPI probing). Clear any placeholder driver from the payload so
+  // hardware knows to probe, and set the mode default.
+  if (strcmp(name, "adafruit-4800") == 0) {
+    msg->driver[0] = '\0';
     if (config->mode == ws_display_EPDMode_EPD_MODE_UNSPECIFIED)
       config->mode = ws_display_EPDMode_EPD_MODE_GRAYSCALE4;
     return true;

@@ -191,23 +191,27 @@ bool DisplayHardware::beginSpiTft(ws_display_Add *msg) {
 
   // The display Add carries no backlight since Wippersnapper_Protobuf#247,
   // so an on-board backlight comes from the board (ws_boards.h / variant).
+  // Boards without one leave bl_pin at -1 and the driver has no backlight.
+  int16_t bl_pin = -1;
+  bool bl_active_low = false;
 #if defined(TFT_BACKLITE)
-  _drvDisp->setBacklightPin(TFT_BACKLITE);
+  bl_pin = TFT_BACKLITE;
 #elif defined(TFT_BACKLIGHT)
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT);
+  bl_pin = TFT_BACKLIGHT;
 #elif defined(FH_TFT_BACKLIGHT)
   // This is a patch for FunHouse as the backlight defined in the vairant is a
   // static const, not a define
-  _drvDisp->setBacklightPin(FH_TFT_BACKLIGHT);
+  bl_pin = FH_TFT_BACKLIGHT;
 #elif defined(TFT_BACKLIGHT_PIN)
   // Backlight pin from ws_boards.h, optionally active-low (e.g. the LilyGO
   // T-Dongle C5 drives LCD_BL LOW = on)
+  bl_pin = TFT_BACKLIGHT_PIN;
 #if defined(TFT_BACKLIGHT_ACTIVE_LOW)
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT_PIN, true);
-#else
-  _drvDisp->setBacklightPin(TFT_BACKLIGHT_PIN);
+  bl_active_low = true;
 #endif
 #endif
+  if (bl_pin != -1)
+    _drvDisp->setBacklightPin(bl_pin, bl_active_low);
 
   _drvDisp->setWidth(config->width);
   _drvDisp->setHeight(config->height);
@@ -243,12 +247,14 @@ DisplayHardware::EpdBitBangReadRegister(uint8_t cmd,
                                         ws_display_SpiDescriptor *config) {
   int16_t mosi =
       parsePin(config->spi.has_pin_mosi ? config->spi.pin_mosi : nullptr);
-  int16_t miso =
-      parsePin(config->spi.has_pin_miso ? config->spi.pin_miso : nullptr);
   int16_t sck = parsePin(config->spi.pin_sck);
   int16_t cs = parsePin(config->spi.has_pin_cs ? config->spi.pin_cs : nullptr);
   int16_t dc = parsePin(config->pin_dc);
   int16_t rst = parsePin(config->has_pin_rst ? config->pin_rst : nullptr);
+  if (mosi < 0 || sck < 0 || cs < 0 || dc < 0 || rst < 0) {
+    WS_DEBUG_PRINTLN("[display] ERROR: EPD bit-bang probe missing SPI pin(s)!");
+    return 0x00;
+  }
 
   pinMode(mosi, OUTPUT);
   pinMode(sck, OUTPUT);
@@ -279,15 +285,16 @@ DisplayHardware::EpdBitBangReadRegister(uint8_t cmd,
     digitalWrite(sck, LOW);
   }
 
-  // Switch read pin to input
-  pinMode(miso, INPUT_PULLUP);
+  // EPD panels share one bidirectional data line on MOSI, so switch MOSI
+  // to input to read the response (matches Adafruit_Marquee detectSSD1680)
+  pinMode(mosi, INPUT_PULLUP);
   digitalWrite(dc, HIGH);
 
   // Read response
   uint8_t status = 0;
   for (int i = 0; i < 8; i++) {
     status <<= 1;
-    if (digitalRead(miso))
+    if (digitalRead(mosi))
       status |= 1;
     digitalWrite(sck, HIGH);
     digitalWrite(sck, LOW);
@@ -419,18 +426,6 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
   }
   ws_display_EPDConfig *config = &msg->config.config_epd;
 
-  // Probe the panel's chip (SSD1680 or ILI0373) for the MagTag and other
-  // 2.9" grayscale panels. Requested by the Components driver name
-  // "magtag-eink", by "auto", or by an empty / "unspecified" driver (a
-  // board's magic config, or the V1 "eink-magtag" component).
-  const char *driver = msg->driver;
-  bool auto_detect =
-      strlen(driver) == 0 || strcasecmp(driver, "magtag-eink") == 0 ||
-      strcasecmp(driver, "auto") == 0 || strcasecmp(driver, "unspecified") == 0;
-  if (auto_detect && config->mode == ws_display_EPDMode_EPD_MODE_UNSPECIFIED) {
-    config->mode = ws_display_EPDMode_EPD_MODE_GRAYSCALE4;
-  }
-
   // Parse EPD mode
   if (config->mode == ws_display_EPDMode_EPD_MODE_UNSPECIFIED) {
     WS_DEBUG_PRINTLN("[display] ERROR: EPD mode is unspecified!");
@@ -449,14 +444,15 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
     _drvDisp = nullptr;
   }
 
-  // Chip auto-detection (requires SPI probing)
-  if (auto_detect) {
+  // MagTag (Adafruit PID 4800) hardware auto-detection (requires SPI probing)
+  const char *driver = msg->driver;
+  if (strcmp(_name, "adafruit-4800") == 0) {
     if (EpdBitBangReadRegister(0x71, spi_epd_config) == 0xFF) {
       driver = "SSD1680";
     } else {
       driver = "ILI0373";
     }
-    WS_DEBUG_PRINT("[display] EPD auto-detected driver: ");
+    WS_DEBUG_PRINT("[display] MagTag auto-detected driver: ");
     WS_DEBUG_PRINTLNVAR(driver);
   }
 
@@ -472,7 +468,7 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
     _drvDisp = new dispDrvThinkInkMonoAAAMFGN(dc, rst, cs, sram_cs, busy);
   } else if (strcmp(driver, "UC8253") == 0) {
     _drvDisp = new dispDrvThinkInkMonoBAAMFGN(dc, rst, cs, sram_cs, busy);
-  } else if (strcmp(driver, "UC8151D") == 0 || strcmp(driver, "UC8151") == 0) {
+  } else if (strcmp(driver, "UC8151D") == 0) {
     _drvDisp = new dispDrvThinkInkMonoM06(dc, rst, cs, sram_cs, busy);
   } else {
     WS_DEBUG_PRINT("[display] ERROR: Unsupported EPD driver: ");
@@ -764,17 +760,20 @@ bool DisplayHardware::beginI2cDisplay(ws_display_Add *msg) {
     drv = new dispDrvSsd1306(i2c, addr, 0, driverName, msg->panel);
   } else if (strcasecmp(driverName, "SH1107") == 0) {
     drv = new dispDrvSh1107(i2c, addr, 0, driverName, msg->panel);
-  } else if (strcasecmp(driverName, "charlcd") == 0 ||
-             strcasecmp(driverName, "MCP23008") == 0) {
+  } else if (strcasecmp(driverName, "MCP23008") == 0) {
     drv = new dispDrvCharLcd(i2c, addr, 0, driverName, msg->panel);
-  } else if (strcasecmp(driverName, "7seg") == 0 ||
-             (strcasecmp(driverName, "HT16K33") == 0 &&
-              strcasecmp(msg->panel, "4digit-7seg") == 0)) {
-    drv = new dispDrv7Seg(i2c, addr, 0, driverName, msg->panel);
-  } else if (strcasecmp(driverName, "quadalphanum") == 0 ||
-             (strcasecmp(driverName, "HT16K33") == 0 &&
-              strcasecmp(msg->panel, "quadalphanum") == 0)) {
-    drv = new dispDrvQuadAlphaNum(i2c, addr, 0, driverName, msg->panel);
+  } else if (strcasecmp(driverName, "HT16K33") == 0) {
+    if (strcasecmp(msg->panel, "4digit-7seg") == 0) {
+      WS_DEBUG_PRINTLN("[display] Driver: HT16K33, panel: 4digit-7seg");
+      drv = new dispDrv7Seg(i2c, addr, 0, driverName, msg->panel);
+    } else if (strcasecmp(msg->panel, "quadalphanum") == 0) {
+      WS_DEBUG_PRINTLN("[display] Driver: HT16K33, panel: quadalphanum");
+      drv = new dispDrvQuadAlphaNum(i2c, addr, 0, driverName, msg->panel);
+    } else {
+      WS_DEBUG_PRINT("[display] ERROR: Unsupported HT16K33 panel: ");
+      WS_DEBUG_PRINTLNVAR(msg->panel);
+      return false;
+    }
   } else {
     WS_DEBUG_PRINT("[display] ERROR: Unsupported I2C display driver: ");
     WS_DEBUG_PRINTLNVAR(driverName);
@@ -798,11 +797,16 @@ bool DisplayHardware::beginI2cDisplay(ws_display_Add *msg) {
     WS_DEBUG_PRINTLNVAR(cfg->height);
     drv->ConfigureSSD1306(cfg->width, cfg->height,
                           cfg->text_size > 0 ? cfg->text_size : 1);
+    drv->setRotation(cfg->rotation);
   } else if (config == ws_display_Add_config_char_lcd_tag) {
     ws_display_CharLcdConfig *cfg = &msg->config.config_char_lcd;
     drv->ConfigureCharLcd(cfg->rows, cfg->columns, true);
   } else if (config == ws_display_Add_config_led_tag) {
     ws_display_LedBackpackConfig *cfg = &msg->config.config_led;
+    WS_DEBUG_PRINT("[display] LED backpack config: brightness=");
+    WS_DEBUG_PRINTVAR(cfg->brightness);
+    WS_DEBUG_PRINT(" alignment=");
+    WS_DEBUG_PRINTLNVAR((uint32_t)cfg->alignment);
     drv->ConfigureI2CBackpack(cfg->brightness, cfg->alignment);
   } else {
     WS_DEBUG_PRINTLN(
