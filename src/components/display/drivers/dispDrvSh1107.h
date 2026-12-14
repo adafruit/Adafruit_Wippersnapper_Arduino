@@ -48,7 +48,7 @@ public:
       if (!_skip_shutdown) {
         _display->clearDisplay();
         _display->display();
-        _display->oled_command(SH110X_DISPLAYOFF);
+        setPower(false);
       }
       delete _display;
       _display = nullptr;
@@ -123,6 +123,20 @@ public:
       _display->print(message[i]);
       _display->display();
     }
+  }
+
+  /*!
+      @brief  Turns the SH1107 panel on or off. The panel keeps its RAM
+              while off, so turning it back on restores the last frame.
+      @param  on  True to turn the panel on, False to turn it off.
+  */
+  void setPower(bool on) override {
+    if (_display == nullptr)
+      return;
+    if (on)
+      _display->oled_command(SH110X_DISPLAYON);
+    else
+      _display->oled_command(SH110X_DISPLAYOFF);
   }
 
 protected:
