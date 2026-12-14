@@ -446,7 +446,7 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
 
   // MagTag (Adafruit PID 4800) hardware auto-detection (requires SPI probing)
   const char *driver = msg->driver;
-  if (strcmp(_name, "adafruit-4800") == 0 && strlen(driver) == 0) {
+  if (strcmp(_name, "adafruit-4800") == 0) {
     if (EpdBitBangReadRegister(0x71, spi_epd_config) == 0xFF) {
       driver = "SSD1680";
     } else {
@@ -468,7 +468,7 @@ bool DisplayHardware::beginSpiEpd(ws_display_Add *msg) {
     _drvDisp = new dispDrvThinkInkMonoAAAMFGN(dc, rst, cs, sram_cs, busy);
   } else if (strcmp(driver, "UC8253") == 0) {
     _drvDisp = new dispDrvThinkInkMonoBAAMFGN(dc, rst, cs, sram_cs, busy);
-  } else if (strcmp(driver, "UC8151") == 0) {
+  } else if (strcmp(driver, "UC8151D") == 0) {
     _drvDisp = new dispDrvThinkInkMonoM06(dc, rst, cs, sram_cs, busy);
   } else {
     WS_DEBUG_PRINT("[display] ERROR: Unsupported EPD driver: ");
