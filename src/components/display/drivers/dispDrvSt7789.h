@@ -43,11 +43,12 @@ public:
 
   ~dispDrvSt7789() {
     if (_display) {
-      _display->fillScreen(ST77XX_BLACK);
+      if (!_skip_shutdown)
+        _display->fillScreen(ST77XX_BLACK);
       delete _display;
       _display = nullptr;
     }
-    if (_pin_bl >= 0)
+    if (_pin_bl >= 0 && !_skip_shutdown)
       digitalWrite(_pin_bl, _bl_active_low ? HIGH : LOW);
   }
 

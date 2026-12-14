@@ -606,10 +606,13 @@ bool ComponentsController::cbDisplayAdds(pb_istream_t *stream,
   if (!pb_decode(stream, ws_display_Add_fields, controller->_display_add)) {
     return controller->skipFailedAdd(stream, &raw, "display");
   }
+  // Display Remove carries only a descriptor, so the checkin key is the
+  // identifying part of the Add's descriptor (SPI CS pin / I2C address).
+  // Display Add replaces an existing display on the same interface itself.
   ws_display_Remove remove_msg = ws_display_Remove_init_zero;
-  strncpy(remove_msg.name, controller->_display_add->name,
-          sizeof(remove_msg.name) - 1);
-  // Display Add replaces an existing display of the same name itself
+  remove_msg.has_descriptor = controller->_display_add->has_descriptor;
+  remove_msg.descriptor = DisplayController::identityDescriptor(
+      controller->_display_add->descriptor);
   AddAction action =
       controller->decideAddAction(&raw, ws_signal_BrokerToDevice_display_tag,
                                   ws_display_Remove_fields, &remove_msg);

@@ -33,7 +33,8 @@
     "target_name": "pyportal_m4",
     "ci_board": "pyportal_tinyusb",
     "ci_job": "build-samd",
-    "ld": "~/.arduino15/packages/adafruit/hardware/samd/*/variants/pyportal_m4/linker_scripts/gcc/flash_with_bootloader.ld"
+    "ld": "~/.arduino15/packages/adafruit/hardware/samd/*/variants/pyportal_m4/linker_scripts/gcc/flash_with_bootloader.ld",
+    "limits": ".github/membrowse/pyportal_m4_limits.ld"
   },
   {
     "target_name": "pico_w",
