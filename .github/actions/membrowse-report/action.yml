@@ -36,7 +36,7 @@ runs:
         ld_pattern=$(jq -r '.ld' <<<"$entry")
         elf=$(ls examples/Wippersnapper_demo/build/*/Wippersnapper_demo.ino.elf)
         ld=$(ls ${ld_pattern/#\~/$HOME})
-        jq -r '"target_name=\(.target_name)", "skip_sections=\(.skip_sections // "")"' \
+        jq -r '"target_name=\(.target_name)", "skip_sections=\(.skip_sections // "")", "limits=\(.limits // "")"' \
           <<<"$entry" >> "$GITHUB_OUTPUT"
         echo "elf=$elf" >> "$GITHUB_OUTPUT"
         echo "ld=$ld" >> "$GITHUB_OUTPUT"
@@ -50,6 +50,7 @@ runs:
         elf: ${{ steps.target.outputs.elf }}
         ld: ${{ steps.target.outputs.ld }}
         skip_sections: ${{ steps.target.outputs.skip_sections }}
+        limits: ${{ steps.target.outputs.limits }}
         api_key: ${{ inputs.api_key }}
         api_url: ${{ inputs.api_url }}
         verbose: INFO

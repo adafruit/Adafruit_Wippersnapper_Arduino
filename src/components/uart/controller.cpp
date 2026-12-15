@@ -183,9 +183,12 @@ bool UARTController::Handle_UartAdd(ws_uart_Add *msg) {
     break;
   }
   case ws_uart_DeviceConfig_pm25aqi_tag: {
-    uart_driver =
-        new drvUartPm25(uart_hardware->GetHardwareSerial(), msg->name);
     const ws_uart_PM25AQIConfig &cfg = msg->cfg_device.config.pm25aqi;
+    drvUartPm25 *pm25_driver =
+        new drvUartPm25(uart_hardware->GetHardwareSerial(), msg->name);
+    // V1 keyed PM1006 on the component id; V2 also carries the flag
+    pm25_driver->SetIsPm1006(cfg.is_pm1006 || strcmp(msg->name, "pm1006") == 0);
+    uart_driver = pm25_driver;
     for (pb_size_t i = 0; i < cfg.types_count; i++) {
       sensor_types[i] = cfg.types[i].value;
     }

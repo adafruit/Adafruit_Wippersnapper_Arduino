@@ -1290,8 +1290,6 @@ void PrintDeviceInfo() {
     @brief    Connects to Adafruit IO+ wippersnapper broker.
 */
 void wippersnapper::connect() {
-  delay(5 * ONE_SECOND_IN_MS); // ENABLE FOR TROUBLESHOOTING THIS CLASS ON
-                               // HARDWARE ONLY
   WS_DEBUG_PRINTLN("Adafruit.io WipperSnapper");
   // Tagged build line for HIL / log parsers - keep the format stable
   WS_DEBUG_PRINTLN("[ws:boot] build=" WS_VERSION WS_BUILD);

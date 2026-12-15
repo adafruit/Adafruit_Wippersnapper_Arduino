@@ -123,6 +123,53 @@ public:
     _bl_active_low = active_low;
   }
 
+  /*!
+      @brief  Checks if this display has a backlight control pin.
+      @return True if a backlight pin was set, False otherwise.
+  */
+  bool hasBacklight() { return _pin_bl != -1; }
+
+  /*!
+      @brief  Turns the backlight on or off, honoring an active-low pin.
+              Does nothing if no backlight pin was set.
+      @param  on  True to turn the backlight on, False to turn it off.
+  */
+  void setBacklight(bool on) {
+    if (_pin_bl == -1)
+      return;
+    pinMode(_pin_bl, OUTPUT);
+    uint8_t level;
+    if (on) {
+      if (_bl_active_low)
+        level = LOW;
+      else
+        level = HIGH;
+    } else {
+      if (_bl_active_low)
+        level = HIGH;
+      else
+        level = LOW;
+    }
+    digitalWrite(_pin_bl, level);
+  }
+
+  /*!
+      @brief  Turns the panel on or off, e.g. off before sleep and back on
+              after a light-sleep wake. Defaults to the backlight; drivers
+              for panels without one (e.g. OLEDs) override this to send
+              their own display on/off command.
+      @param  on  True to turn the panel on, False to turn it off.
+  */
+  virtual void setPower(bool on) { setBacklight(on); }
+
+  /*!
+      @brief  Skips the panel shutdown (blank, display off, backlight off)
+              in the destructor. Used when a new display has already taken
+              over the same panel, so deleting this driver must not turn it
+              off again.
+  */
+  void skipShutdownOnDelete() { _skip_shutdown = true; }
+
   /*! @brief Shows the display splash screen, if supported. */
   virtual void showSplash() {}
   /*!
@@ -208,10 +255,11 @@ protected:
   int16_t _pin_busy = -1;      ///< Busy pin (EPD only)
   int16_t _pin_bl = -1;        ///< Backlight pin (-1 = not set)
   bool _bl_active_low = false; ///< True if the backlight is active-low
+  bool _skip_shutdown = false; ///< True to leave the panel on when deleted
   uint8_t _text_sz = 1;        ///< Text size multiplier
   int16_t _width;              ///< Display width
   int16_t _height;             ///< Display height
-  uint8_t _rotation;           ///< Display rotation (0-3)
+  uint8_t _rotation = 0;       ///< Display rotation (0-3)
 
   /*! @brief Cached status bar layout and state. */
   int _statusbar_icons_y;         ///< Y position of status bar icons
