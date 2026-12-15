@@ -20,8 +20,11 @@
 #if defined(ARDUINO_RASPBERRY_PI_PICO_W) ||                                    \
     defined(ARDUINO_RASPBERRY_PI_PICO_2W) || defined(PICO_CYW43_SUPPORTED)
 
-#define PICO_CONNECT_TIMEOUT_MS 20000   /*!< Connection timeout (in ms) */
-#define PICO_CONNECT_RETRY_DELAY_MS 200 /*!< delay time between retries. */
+// The WDT is fed throughout this wait, so it can be long: busy or slow APs
+// can take 14-30 s to hand out a lease. joinAndWait() joins again when the
+// link is up but no address arrives within 20 s, until this runs out.
+#define PICO_CONNECT_TIMEOUT_MS 45000   /*!< Wait for an IP address (in ms) */
+#define PICO_CONNECT_RETRY_DELAY_MS 100 /*!< delay time between retries. */
 
 #include "wippersnapper.h"
 
@@ -101,7 +104,7 @@ public:
     _hiddenIdx = -1;
 
     // Perform a network scan, CYW43 reports hidden networks with no SSID
-    int n = WiFi.scanNetworks();
+    int n = scanNetworksFed();
     if (n <= 0) {
       // a hidden network may still answer the directed scan below
       WS_DEBUG_PRINTLN("No visible WiFi networks found!");
@@ -342,7 +345,6 @@ protected:
       *_mqtt_client_insecure; ///< Pointer to an insecure WiFi client object
   WiFiClientSecure
       *_mqtt_client_secure; ///< Pointer to a secure WiFi client object
-  WiFiMulti _wifiMulti;     ///< WiFiMulti object for multi-network mode
   int8_t _hiddenIdx = -1;   ///< Hidden network found by a directed scan: -1
                             ///< none, 0 `_ssid`, n `_multiNetworksV2[n-1]`
 
@@ -437,6 +439,237 @@ protected:
       "-----END CERTIFICATE-----\n"; ///< Root certificate for io.adafruit.com
 
   /*!
+  @brief  Waits for the network started by WiFi.beginNoBlock() to hand out
+          an IP address, feeding the WDT while it polls.
+  @note   On arduino-pico up to at least 6.5.0, beginNoBlock() returns as
+          soon as the join starts and DHCP's first DISCOVER is lost, so the
+          address can take lwIP's DHCP backoff (2, 4, 8, 16 s) to arrive.
+          Don't use WiFi.begin() or WiFiMulti::run(): they wait for it
+          without feeding the WDT, and the RP2040/RP2350 hardware WDT tops
+          out at ~8.4 s/~16.8 s whatever WS_TIMEOUT_WDT asks for.
+  @param  beginResult
+          The value WiFi.beginNoBlock() returned.
+  @param  timeoutMs
+          How long to wait for the address.
+  @return 1 once connected, 0 if no address arrived within timeoutMs while
+          the link stayed up, -1 if the join failed, the link dropped or
+          the interface stopped.
+  */
+  int waitForConnection(int beginResult, uint32_t timeoutMs) {
+    Ws->_wdt->feed();
+    // beginNoBlock() returns WL_IDLE_STATUS when the join failed
+    if (beginResult != WL_CONNECTED && beginResult != WL_DISCONNECTED)
+      return -1;
+    uint32_t waitStart = millis();
+    uint32_t linkLostAt = 0;
+    while (millis() - waitStart < timeoutMs) {
+      int status = WiFi.status();
+      if (status == WL_CONNECTED)
+        return 1;
+      if (status != WL_DISCONNECTED)
+        return -1; // the interface stopped
+#if defined(PICO_CYW43_SUPPORTED)
+      // Don't wait out DHCP if the join was lost
+      if (cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) !=
+          CYW43_LINK_JOIN) {
+        if (linkLostAt == 0)
+          linkLostAt = millis() | 1;
+        else if (millis() - linkLostAt > ONE_SECOND_IN_MS)
+          return -1;
+      } else {
+        linkLostAt = 0;
+      }
+#endif
+      WS_DELAY_WITH_WDT(PICO_CONNECT_RETRY_DELAY_MS);
+    }
+    return 0;
+  }
+
+  /*!
+  @brief  Scans for WiFi networks, feeding the WDT while the scan runs.
+  @note   WiFi.scanNetworks() waits up to 10 s for the scan without feeding
+          the WDT, longer than the RP2040's ~8.4 s hardware WDT.
+  @return Number of networks found, 0 if none or the scan failed.
+  */
+  int scanNetworksFed() {
+    Ws->_wdt->feed();
+    if (WiFi.scanNetworks(true) == 0)
+      return 0; // the scan didn't start
+    uint32_t scanStart = millis();
+    int n;
+    while ((n = WiFi.scanComplete()) < 0 &&
+           millis() - scanStart < TEN_SECONDS_IN_MS) {
+      WS_DELAY_WITH_WDT(10);
+    }
+    Ws->_wdt->feed();
+    return n < 0 ? 0 : n;
+  }
+
+  /*!
+  @brief  Joins a network and waits for its IP address.
+  @note   On arduino-pico 6.5.0, WiFi.beginNoBlock() returns as soon as the
+          join has started. Its CYW43::begin() has a last-attempt wait with no
+          timeout, reached only if the join's AUTH event arrives between the
+          join starting and its first check; it can't feed the WDT, and only
+          arduino-pico can bound it.
+  @param  ssid
+          The network's SSID.
+  @param  pass
+          The network's password, NULL for an open network.
+  @note   If the link is up but no address arrives within 20 s, joins
+          again: on a bench router a stuck connect that waited 45 s got an
+          address 3-5 s after a fresh join. Gives up after
+          PICO_CONNECT_TIMEOUT_MS in all, or at once if the join fails.
+  @param  bssid
+          The access point to join, NULL for any with this SSID.
+  @return True once connected, False otherwise.
+  */
+  bool joinAndWait(const char *ssid, const char *pass,
+                   const uint8_t *bssid = NULL) {
+    WS_DEBUG_PRINT("[wifi] Joining ");
+    WS_DEBUG_PRINTVAR(ssid);
+    WS_DEBUG_PRINT(" via ");
+    printBssid(bssid);
+    WS_DEBUG_PRINTLN("");
+    // Join again when the link is up but no address arrives in this long
+    const uint32_t rejoinAfterMs = 20 * ONE_SECOND_IN_MS;
+    uint32_t joinStart = millis();
+    int result = 0;
+    bool firstJoin = true;
+    while (result == 0) {
+      uint32_t elapsed = millis() - joinStart;
+      if (elapsed >= PICO_CONNECT_TIMEOUT_MS)
+        break;
+      if (!firstJoin) {
+        WS_DEBUG_PRINT("[wifi] No IP address after ");
+        WS_DEBUG_PRINTVAR(elapsed);
+        WS_DEBUG_PRINTLN(" ms, joining again");
+      }
+      firstJoin = false;
+      uint32_t left = PICO_CONNECT_TIMEOUT_MS - elapsed;
+      Ws->_wdt->feed();
+      int beginResult = WiFi.beginNoBlock(ssid, pass, bssid);
+      result = waitForConnection(beginResult,
+                                 left < rejoinAfterMs ? left : rejoinAfterMs);
+    }
+    bool connected = (result == 1);
+    WS_DEBUG_PRINT(connected ? "[wifi] Got an IP address after "
+                             : "[wifi] No IP address after ");
+    WS_DEBUG_PRINTVAR(millis() - joinStart);
+    if (connected) {
+      // The access point actually joined, also when any one was allowed
+      uint8_t joined[6] = {0};
+      WiFi.BSSID(joined);
+      WS_DEBUG_PRINT(" ms via ");
+      printBssid(joined);
+      WS_DEBUG_PRINT(" ch ");
+      WS_DEBUG_PRINTVAR(WiFi.channel());
+      WS_DEBUG_PRINT(", RSSI ");
+      WS_DEBUG_PRINTLNVAR(WiFi.RSSI());
+    } else {
+      WS_DEBUG_PRINTLN(" ms");
+    }
+    return connected;
+  }
+
+  /*!
+  @brief  Prints an access point's BSSID to the debug output.
+  @param  bssid
+          The BSSID (6 bytes), NULL for "any access point".
+  */
+  void printBssid(const uint8_t *bssid) {
+#ifdef WS_DEBUG
+    if (bssid == NULL) {
+      WS_DEBUG_PRINT("any access point");
+      return;
+    }
+    char buf[18];
+    snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", bssid[0],
+             bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
+    WS_DEBUG_PRINTVAR(buf);
+#else
+    (void)bssid;
+#endif
+  }
+
+  /*!
+  @brief  Connects to the strongest configured access point in range, then
+          the next strongest on failure, including other access points with
+          the same SSID. Replaces WiFiMulti::run(), which waits for the
+          connection past the hardware WDT period without feeding it.
+  @return True if connected, False if no configured network connected.
+  */
+  bool connectStrongest() {
+    /** An access point from the scan with a configured SSID */
+    struct {
+      int8_t cred;      ///< 0 default network, k _multiNetworksV2[k-1]
+      int32_t rssi;     ///< Signal strength
+      uint8_t bssid[6]; ///< Access point MAC address
+      uint8_t channel;  ///< WiFi channel
+    } aps[8];           // strongest first
+    const int maxAps = sizeof(aps) / sizeof(aps[0]);
+    int nAps = 0;
+
+    // Copy the matches out first, a join may clear the scan results
+    int n = scanNetworksFed();
+    for (int i = 0; i < n; i++) {
+      const char *scanSsid = WiFi.SSID(i);
+      if (scanSsid == NULL || scanSsid[0] == '\0')
+        continue; // hidden networks don't broadcast their SSID
+      int cred = -1;
+      for (int k = 0; k <= WS_MAX_ALT_WIFI_NETWORKS && cred < 0; k++) {
+        const char *ssid = (k == 0) ? _ssid : Ws->_multiNetworksV2[k - 1].ssid;
+        if (strlen(ssid) > 0 && strcmp(ssid, scanSsid) == 0)
+          cred = k;
+      }
+      if (cred < 0)
+        continue;
+      // Insert by RSSI, dropping the weakest when full
+      int32_t rssi = WiFi.RSSI(i);
+      int pos = nAps;
+      while (pos > 0 && aps[pos - 1].rssi < rssi)
+        pos--;
+      if (pos >= maxAps)
+        continue;
+      if (nAps < maxAps)
+        nAps++;
+      for (int j = nAps - 1; j > pos; j--)
+        aps[j] = aps[j - 1];
+      aps[pos].cred = cred;
+      aps[pos].rssi = rssi;
+      WiFi.BSSID(i, aps[pos].bssid);
+      aps[pos].channel = WiFi.channel(i);
+    }
+
+    WS_DEBUG_PRINT("[wifi] Configured access points in range: ");
+    WS_DEBUG_PRINTLNVAR(nAps);
+    for (int i = 0; i < nAps; i++) {
+      WS_DEBUG_PRINT("[wifi]   ");
+      printBssid(aps[i].bssid);
+      WS_DEBUG_PRINT(" ch ");
+      WS_DEBUG_PRINTVAR(aps[i].channel);
+      WS_DEBUG_PRINT(" RSSI ");
+      WS_DEBUG_PRINTVAR(aps[i].rssi);
+      WS_DEBUG_PRINT(" ");
+      WS_DEBUG_PRINTLNVAR((aps[i].cred == 0)
+                              ? _ssid
+                              : Ws->_multiNetworksV2[aps[i].cred - 1].ssid);
+    }
+
+    for (int i = 0; i < nAps; i++) {
+      const char *ssid = (aps[i].cred == 0)
+                             ? _ssid
+                             : Ws->_multiNetworksV2[aps[i].cred - 1].ssid;
+      const char *pass = (aps[i].cred == 0)
+                             ? _pass
+                             : Ws->_multiNetworksV2[aps[i].cred - 1].pass;
+      if (joinAndWait(ssid, pass, aps[i].bssid))
+        return true;
+    }
+    return false;
+  }
+
+  /*!
   @brief  Establishes a connection with the wireless network.
   */
   void _connect() {
@@ -446,59 +679,36 @@ protected:
 
     WiFi.mode(WIFI_STA);
     Ws->_wdt->feed();
-    WiFi.setTimeout(20 * ONE_SECOND_IN_MS);
+    // Not the DHCP wait (that's PICO_CONNECT_TIMEOUT_MS, WDT-fed). This only
+    // bounds the waits that can't feed the WDT: the CYW43 join retries inside
+    // beginNoBlock() and WiFi.hostByName(), so keep it well under the RP2040's
+    // ~8.4 s hardware WDT
+    WiFi.setTimeout(5 * ONE_SECOND_IN_MS);
     Ws->_wdt->feed();
 
     if (strlen(_ssid) == 0) {
       _statusV2 = WS_SSID_INVALID;
     } else {
       _disconnect();
-      delay(5 * ONE_SECOND_IN_MS);
-      Ws->_wdt->feed();
       if (Ws->_isWiFiMultiV2 && _hiddenIdx < 0) {
         // multi network mode
-        _wifiMulti.clearAPList();
-        // add default network
-        _wifiMulti.addAP(_ssid, _pass);
-        // add array of alternative networks
-        for (int i = 0; i < WS_MAX_ALT_WIFI_NETWORKS; i++) {
-          // skip empty slots, they'd match hidden networks' empty SSIDs
-          if (strlen(Ws->_multiNetworksV2[i].ssid) > 0) {
-            _wifiMulti.addAP(Ws->_multiNetworksV2[i].ssid,
-                             Ws->_multiNetworksV2[i].pass);
-          }
-        }
-        Ws->_wdt->feed();
-        if (_wifiMulti.run(TEN_SECONDS_IN_MS) == WL_CONNECTED) {
-          Ws->_wdt->feed();
+        if (connectStrongest()) {
           _statusV2 = WS_NET_CONNECTED;
           return;
         }
-        Ws->_wdt->feed();
       } else {
+        bool connected;
         if (_hiddenIdx > 0) {
-          // hidden alternative network found by check_valid_ssid(), WiFiMulti
+          // hidden alternative network found by check_valid_ssid(), a scan
           // can't see it
-          WiFi.begin(Ws->_multiNetworksV2[_hiddenIdx - 1].ssid,
-                     Ws->_multiNetworksV2[_hiddenIdx - 1].pass);
+          connected = joinAndWait(Ws->_multiNetworksV2[_hiddenIdx - 1].ssid,
+                                  Ws->_multiNetworksV2[_hiddenIdx - 1].pass);
         } else {
           // single network mode, or the hidden default network
-          WiFi.begin(_ssid, _pass);
+          connected = joinAndWait(_ssid, _pass);
         }
-
-        // Use the macro to retry the status check until connected / timed out
-        int lastResult = WL_DISCONNECTED;
-        RETRY_FUNCTION_UNTIL_TIMEOUT(
-            []() -> int { return WiFi.status(); }, // Function call each cycle
-            lastResult,                            // return variable
-            [](int status) { return status == WL_CONNECTED; }, // check
-            PICO_CONNECT_TIMEOUT_MS,      // timeout interval (ms)
-            PICO_CONNECT_RETRY_DELAY_MS); // interval between retries
-
-        if (lastResult == WL_CONNECTED) {
+        if (connected) {
           _statusV2 = WS_NET_CONNECTED;
-          // wait 2seconds for connection to stabilize
-          WS_DELAY_WITH_WDT(2 * ONE_SECOND_IN_MS);
           return;
         }
       }
@@ -515,8 +725,8 @@ protected:
     (void)wifi_off;
     Ws->_wdt->feed();
     WiFi.disconnect();
-    delay(5 * ONE_SECOND_IN_MS);
-    Ws->_wdt->feed();
+    // let the CYW43 send the deauth before a sleep or a new join
+    WS_DELAY_WITH_WDT(500);
     // disconnect() always returns WL_DISCONNECTED, check the link status
     return WiFi.status() != WL_CONNECTED;
   }
