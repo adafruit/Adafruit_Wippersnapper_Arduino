@@ -251,12 +251,13 @@ void setStatusLEDColor(uint32_t color, int brightness) {
 }
 
 /*!
-    @brief   Retrieve the pin number used for NeoPixel data output.
+    @brief   Retrieve the pin number used for NeoPixel data output. Valid even
+             while the status pixel is released (statusPixel is nullptr).
     @return  Arduino pin number (-2 if not set).
 */
 int16_t getStatusNeoPixelPin() {
 #ifdef USE_STATUS_NEOPIXEL
-  return statusPixel->getPin();
+  return STATUS_NEOPIXEL_PIN;
 #endif
   return -2;
 }
