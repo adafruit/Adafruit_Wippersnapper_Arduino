@@ -106,12 +106,21 @@ bool PixelsController::Router(pb_istream_t *stream) {
 }
 
 /*!
-    @brief  Handles a request to add a pixel strand
+    @brief  Handles a request to add a pixel strand, replacing any strand
+            already on its data pin
     @param  msg
             The PixelsAdd message.
     @returns True if successful, False otherwise
 */
 bool PixelsController::Handle_Pixels_Add(ws_pixels_Add *msg) {
+  // If a strand already exists on this pin, remove it before re-adding
+  if (GetStrandIndex(atoi(msg->pin_data + 1)) != STRAND_NOT_FOUND) {
+    ws_pixels_Remove remove_msg = ws_pixels_Remove_init_zero;
+    strncpy(remove_msg.pin_data, msg->pin_data,
+            sizeof(remove_msg.pin_data) - 1);
+    (void)Handle_Pixels_Remove(&remove_msg);
+  }
+
   if (_num_strands >= MAX_PIXEL_STRANDS) {
     Ws->error_handler->publishComponentError(
         msg->pin_data, "Maximum number of pixel strands on a device!");
@@ -124,6 +133,8 @@ bool PixelsController::Handle_Pixels_Add(ws_pixels_Add *msg) {
   if (!_pixel_strands[_num_strands]->AddStrand(
           msg->type, msg->ordering, msg->num, msg->brightness, msg->pin_data,
           msg->pin_dotstar_clock)) {
+    // Free the strand, and bring back the status pixel if it took its pin
+    _pixel_strands[_num_strands]->RemoveStrand();
     delete _pixel_strands[_num_strands];
     _pixel_strands[_num_strands] = nullptr;
     Ws->error_handler->publishComponentError(
