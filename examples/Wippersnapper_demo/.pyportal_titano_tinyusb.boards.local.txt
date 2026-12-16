@@ -1,0 +1,10 @@
+# Link-time optimisation (LTO) for this SAMD51 target, installed by ci-arduino's
+# --boards-local-txt. SAMD51 boards link into 507,904 bytes (512 KB minus the
+# 16 KB UF2 bootloader), and WipperSnapper v2 no longer fits without LTO.
+# Board-level compiler.* keys override the Adafruit SAMD platform.txt defaults
+# (empty): -flto on C/C++, LTO + linker plugin at the final link, and gcc-ar so
+# core.a keeps an LTO-aware symbol index.
+adafruit_pyportal_m4_titano.compiler.c.extra_flags=-flto
+adafruit_pyportal_m4_titano.compiler.cpp.extra_flags=-flto
+adafruit_pyportal_m4_titano.compiler.c.elf.extra_flags=-flto -fuse-linker-plugin
+adafruit_pyportal_m4_titano.compiler.ar.cmd=arm-none-eabi-gcc-ar
