@@ -23,9 +23,9 @@ Adafruit_NeoPixel *statusPixel = new Adafruit_NeoPixel(
 #endif
 
 #ifdef USE_STATUS_DOTSTAR
-Adafruit_DotStar *statusPixelDotStar =
-    new Adafruit_DotStar(STATUS_DOTSTAR_NUM, STATUS_DOTSTAR_PIN_DATA,
-                         STATUS_DOTSTAR_PIN_CLK, DOTSTAR_BRG);
+Adafruit_DotStar *statusPixelDotStar = new Adafruit_DotStar(
+    STATUS_DOTSTAR_NUM, STATUS_DOTSTAR_PIN_DATA, STATUS_DOTSTAR_PIN_CLK,
+    STATUS_DOTSTAR_DEFAULT_COLOR_ORDER);
 #endif
 
 /*!
@@ -62,9 +62,9 @@ void initStatusLED() {
         STATUS_DOTSTAR_NUM, STATUS_DOTSTAR_PIN_DATA, STATUS_DOTSTAR_PIN_CLK,
         STATUS_DOTSTAR_COLOR_ORDER);
 #else
-    statusPixelDotStar =
-        new Adafruit_DotStar(STATUS_DOTSTAR_NUM, STATUS_DOTSTAR_PIN_DATA,
-                             STATUS_DOTSTAR_PIN_CLK, STATUS_DOTSTAR_COLOR_ORDER)
+    statusPixelDotStar = new Adafruit_DotStar(
+        STATUS_DOTSTAR_NUM, STATUS_DOTSTAR_PIN_DATA, STATUS_DOTSTAR_PIN_CLK,
+        STATUS_DOTSTAR_DEFAULT_COLOR_ORDER);
 #endif
     statusPixelDotStar->begin();
     statusPixelDotStar->show(); // turn OFF all pixels
