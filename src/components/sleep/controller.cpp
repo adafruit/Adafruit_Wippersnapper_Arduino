@@ -590,10 +590,13 @@ void SleepController::StartSleep() {
 #ifdef USE_STATUS_LED
     digitalWrite(STATUS_LED_PIN, LOW);
 #endif
-    // Does not return on success: the board reboots on wake
+    // Deep sleep reboots on wake, so this only returns on an error, or if the
+    // timer ran out while the wake pin was held, see StartRpSleep()
     int rc = _sleep_hardware->StartRpSleep();
-    WS_DEBUG_PRINT("[sleep] ERROR: Deep sleep failed: ");
-    WS_DEBUG_PRINTLNVAR(Watchdog.sleepErrorString(rc));
+    if (rc != SLEEPYDOG_OK) {
+      WS_DEBUG_PRINT("[sleep] ERROR: Deep sleep failed: ");
+      WS_DEBUG_PRINTLNVAR(Watchdog.sleepErrorString(rc));
+    }
 #else
     WS_DEBUG_PRINTLN("[sleep] ERROR: RP2350 does not support deep sleep mode, "
                      "cannot enter deep sleep.");
