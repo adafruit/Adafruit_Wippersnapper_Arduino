@@ -118,7 +118,8 @@ bool PixelsController::Handle_Pixels_Add(ws_pixels_Add *msg) {
     ws_pixels_Remove remove_msg = ws_pixels_Remove_init_zero;
     strncpy(remove_msg.pin_data, msg->pin_data,
             sizeof(remove_msg.pin_data) - 1);
-    (void)Handle_Pixels_Remove(&remove_msg);
+    if (!Handle_Pixels_Remove(&remove_msg))
+      return false;
   }
 
   if (_num_strands >= MAX_PIXEL_STRANDS) {
