@@ -60,6 +60,12 @@ public:
       @returns  True if initialized successfully, False otherwise.
   */
   bool begin() override {
+    // Adafruit_SSD1306::begin() only fails on an allocation error, so check
+    // that a display answers before reporting it as added
+    _i2c->beginTransmission((uint8_t)_address);
+    if (_i2c->endTransmission() != 0)
+      return false;
+
     // Attempt to create and allocate a SSD1306 obj.
     if (strcasecmp(_panel, "128x32featherwing") == 0) {
       // FeatherWing needs swapped w/h ctor args

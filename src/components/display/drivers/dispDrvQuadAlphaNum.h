@@ -63,7 +63,9 @@ public:
   bool begin() override {
     _alpha4 = new Adafruit_AlphaNum4();
     bool did_begin = _alpha4->begin(_address, _i2c);
-    _alpha4->setBrightness(_brightness);
+    if (did_begin) {
+      _alpha4->setBrightness(_brightness);
+    }
     return did_begin;
   }
 
