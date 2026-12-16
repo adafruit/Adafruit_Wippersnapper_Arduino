@@ -401,7 +401,11 @@ ws_digital_Direction SleepHardware::GetEspSleepExt0PullDirection() {
 void SleepHardware::ReenableExternalComponents() {
 #if defined(NEOPIXEL_POWER)
   pinMode(NEOPIXEL_POWER, OUTPUT);
+#ifndef ARDUINO_MAGTAG29_ESP32S2
   digitalWrite(NEOPIXEL_POWER, HIGH);
+#else
+  digitalWrite(NEOPIXEL_POWER, LOW);
+#endif
 #endif
 
 #if defined(TFT_POWER)
@@ -424,8 +428,12 @@ void SleepHardware::ReenableExternalComponents() {
 #endif
 #endif
 
-  // Re-create the status pixel released by DisableExternalComponents()
-  initStatusLED();
+  // Re-create the status pixel only if DisableExternalComponents() released
+  // it, otherwise a component owns its pin
+  if (_released_status_pixel) {
+    initStatusLED();
+    _released_status_pixel = false;
+  }
 }
 
 /*!
@@ -438,7 +446,12 @@ void SleepHardware::DisableExternalComponents() {
   digitalWrite(TFT_POWER, LOW);
 #endif
 
-  ReleaseStatusPixel();
+  // Release the status pixel, unless a component already owns its pin
+  if (Ws->lockStatusNeoPixelV2 || Ws->lockStatusDotStarV2 ||
+      Ws->lockStatusLEDV2) {
+    ReleaseStatusPixel();
+    _released_status_pixel = true;
+  }
 
 #if defined(NEOPIXEL_POWER)
   pinMode(NEOPIXEL_POWER, OUTPUT);
