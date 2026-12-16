@@ -1167,17 +1167,17 @@ const char *SensorTypeToSIUnit(ws_sensor_Type sensorType) {
   case ws_sensor_Type_T_RAW:
     return "none";
   case ws_sensor_Type_T_PM10_STD:
-    return "ppm";
+    return "µg/m³";
   case ws_sensor_Type_T_PM25_STD:
-    return "ppm";
+    return "µg/m³";
   case ws_sensor_Type_T_PM100_STD:
-    return "ppm";
+    return "µg/m³";
   case ws_sensor_Type_T_PM10_ENV:
-    return "ppm";
+    return "µg/m³";
   case ws_sensor_Type_T_PM25_ENV:
-    return "ppm";
+    return "µg/m³";
   case ws_sensor_Type_T_PM100_ENV:
-    return "ppm";
+    return "µg/m³";
   case ws_sensor_Type_T_CO2:
     return "ppm";
   case ws_sensor_Type_T_GAS_RESISTANCE:

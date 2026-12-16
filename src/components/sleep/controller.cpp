@@ -34,6 +34,9 @@ SleepController::SleepController() {
 #else
   _has_ext_pwr_components = false;
 #endif
+
+  // A deep sleep wake is a boot, so this is the first chance to note it
+  noteWakePin();
 }
 
 /*!
@@ -44,6 +47,18 @@ SleepController::~SleepController() {
     delete _sleep_hardware;
   if (_sleep_model)
     delete _sleep_model;
+}
+
+/*!
+    @brief  If a pin woke the device, hands it and the level that did to the
+            digital controller, to publish once online. Call right after
+            waking, before the checkin can change the sleep config.
+*/
+void SleepController::noteWakePin() {
+  uint8_t pin = 0;
+  bool level = false;
+  if (_sleep_hardware->GetWakePin(&pin, &level))
+    Ws->digital_controller->SetWakeLevel(pin, level);
 }
 
 /*!
@@ -161,6 +176,7 @@ void SleepController::WakeFromLightSleep() {
     return;
   WS_DEBUG_PRINTLN("[sleep] Woke up from light sleep!");
 #endif
+  noteWakePin();
 
 #if defined(ARDUINO_ARCH_ESP32) && !(defined(CONFIG_IDF_TARGET_ESP32C3) ||     \
                                      defined(CONFIG_IDF_TARGET_ESP32C5) ||     \

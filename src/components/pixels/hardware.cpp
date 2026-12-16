@@ -200,7 +200,8 @@ void PixelsHardware::RemoveStrand() {
     WS_DEBUG_PRINTLN("[pixels] Unknown pixel type!");
   }
   // Optionally re-init the status pixel for reuse by app.
-  if (getStatusNeoPixelPin() == _pin_data && !Ws->lockStatusNeoPixelV2) {
+  if ((getStatusNeoPixelPin() == _pin_data && !Ws->lockStatusNeoPixelV2) ||
+      (getStatusDotStarDataPin() == _pin_data && !Ws->lockStatusDotStarV2)) {
     WS_DEBUG_PRINTLN("[pixels] Re-initializing status pixel");
     initStatusLED();
   }

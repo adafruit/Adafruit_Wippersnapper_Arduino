@@ -421,16 +421,12 @@ bool ComponentsController::cbPixelsAdds(pb_istream_t *stream,
   ws_pixels_Remove remove_msg = ws_pixels_Remove_init_zero;
   strncpy(remove_msg.pin_data, add_msg.pin_data,
           sizeof(remove_msg.pin_data) - 1);
-  // Pixels Add does not replace an existing strand, remove it first
+  // Pixels Add replaces an existing strand itself
   AddAction action =
       controller->decideAddAction(&raw, ws_signal_BrokerToDevice_pixels_tag,
                                   ws_pixels_Remove_fields, &remove_msg);
   if (action == ADD_ACTION_SKIP)
     return true;
-  if (action == ADD_ACTION_REPLACE &&
-      !Ws->_pixels_controller->Handle_Pixels_Remove(&remove_msg))
-    WS_DEBUG_PRINTLN(
-        "[components] ERROR: Failed to remove component to replace");
   if (!controller->recordAdd(
           ws_signal_BrokerToDevice_pixels_tag,
           Ws->_pixels_controller->Handle_Pixels_Add(&add_msg)))
@@ -606,10 +602,13 @@ bool ComponentsController::cbDisplayAdds(pb_istream_t *stream,
   if (!pb_decode(stream, ws_display_Add_fields, controller->_display_add)) {
     return controller->skipFailedAdd(stream, &raw, "display");
   }
+  // Display Remove carries only a descriptor, so the checkin key is the
+  // identifying part of the Add's descriptor (SPI CS pin / I2C address).
+  // Display Add replaces an existing display on the same interface itself.
   ws_display_Remove remove_msg = ws_display_Remove_init_zero;
-  strncpy(remove_msg.name, controller->_display_add->name,
-          sizeof(remove_msg.name) - 1);
-  // Display Add replaces an existing display of the same name itself
+  remove_msg.has_descriptor = controller->_display_add->has_descriptor;
+  remove_msg.descriptor = DisplayController::identityDescriptor(
+      controller->_display_add->descriptor);
   AddAction action =
       controller->decideAddAction(&raw, ws_signal_BrokerToDevice_display_tag,
                                   ws_display_Remove_fields, &remove_msg);

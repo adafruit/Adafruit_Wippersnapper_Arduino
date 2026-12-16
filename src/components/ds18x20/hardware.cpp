@@ -26,6 +26,7 @@ DS18X20Hardware::DS18X20Hardware(uint8_t onewire_pin, int sensor_num)
   is_read_temp_c = false;
   is_read_temp_f = false;
   did_read_send = false;
+  _is_first_read = true;
   _sensor_num = sensor_num;
   // Initialize the OneWire bus object
   _onewire_pin = onewire_pin;
@@ -190,25 +191,44 @@ float DS18X20Hardware::GetTemperatureF() {
     @returns True if the temperature was successfully read, False otherwise.
 */
 bool DS18X20Hardware::ReadTemperatureC() {
-  // Start temperature conversion for the first identified sensor on the OneWire
-  // bus
-  OneWireNg::ErrorCode ec =
-      _drv_therm.convertTemp(_sensorId, DSTherm::MAX_CONV_TIME, false);
+  // The temperature register powers up holding 85C (datasheet p.6). On the
+  // first read, keep converting until that value is gone. If it is still 85C
+  // after DS18X20_POR_MAX_READS reads, accept it as a real temperature.
+  int max_reads = 1;
+  if (_is_first_read) {
+    max_reads = DS18X20_POR_MAX_READS;
+  }
 
-  if (ec != OneWireNg::EC_SUCCESS)
-    return false;
+  for (int read_num = 1; read_num <= max_reads; read_num++) {
+    // Start temperature conversion for the first identified sensor on the
+    // OneWire bus
+    OneWireNg::ErrorCode ec =
+        _drv_therm.convertTemp(_sensorId, DSTherm::MAX_CONV_TIME, false);
 
-  // Scratchpad placeholder is static to allow reuse of the associated
-  // sensor id while reissuing readScratchpadSingle() calls.
-  // Note, due to its storage class the placeholder is zero initialized.
-  static Placeholder<DSTherm::Scratchpad> scrpd;
-  ec = _drv_therm.readScratchpad(_sensorId, scrpd);
-  if (ec != OneWireNg::EC_SUCCESS)
-    return false;
+    if (ec != OneWireNg::EC_SUCCESS)
+      return false;
 
-  // Read the temperature from the sensor
-  long temp = scrpd->getTemp2();
-  _temp_c = temp / 16.0; // Convert from 16-bit int to float
+    // Scratchpad placeholder is static to allow reuse of the associated
+    // sensor id while reissuing readScratchpadSingle() calls.
+    // Note, due to its storage class the placeholder is zero initialized.
+    static Placeholder<DSTherm::Scratchpad> scrpd;
+    ec = _drv_therm.readScratchpad(_sensorId, scrpd);
+    if (ec != OneWireNg::EC_SUCCESS)
+      return false;
+
+    // Read the temperature from the sensor
+    long temp = scrpd->getTemp2();
+    _temp_c = temp / 16.0; // Convert from 16-bit int to float
+
+    // Exact compare is safe, the 85C POR value is raw 1360 / 16.0 = 85.0
+    if (_temp_c != DS18X20_POR_TEMP_C)
+      break;
+
+    if (read_num < max_reads) {
+      WS_DEBUG_PRINTLN("[ds18x20] Read 85C power-on value, reading again...");
+    }
+  }
+  _is_first_read = false;
 
   _prv_period = millis(); // Update the last time the sensor was polled
   return true;

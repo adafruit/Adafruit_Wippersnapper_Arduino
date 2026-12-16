@@ -59,6 +59,10 @@ typedef enum ws_led_status_t {
 #define LED_ERROR WS_COLOR_RGB32_RED       ///< Error state
 
 #define STATUS_PIXEL_BRIGHTNESS_DEFAULT 0.5 ///< Default status pixel brightness
+#ifndef STATUS_DOTSTAR_DEFAULT_COLOR_ORDER
+#define STATUS_DOTSTAR_DEFAULT_COLOR_ORDER                                     \
+  DOTSTAR_RGB ///< Default DotStar color order
+#endif
 
 // Status LED
 void initStatusLED();

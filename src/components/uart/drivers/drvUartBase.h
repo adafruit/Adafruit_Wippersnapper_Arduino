@@ -239,7 +239,7 @@ public:
       @brief    Base implementation - Reads a object pm10 std. sensor and
                 converts the reading into the expected SI unit.
       @param    pm10StdEvent
-                pm10 std. sensor reading, in ppm.
+                pm10 std. sensor reading, in µg/m³.
       @returns  True if the sensor event was obtained successfully, False
                 otherwise.
   */
@@ -249,7 +249,7 @@ public:
       @brief    Base implementation - Reads a object pm25 std. sensor and
                 converts the reading into the expected SI unit.
       @param    pm25StdEvent
-                pm25 std. sensor reading, in ppm.
+                pm25 std. sensor reading, in µg/m³.
       @returns  True if the sensor event was obtained successfully, False
                 otherwise.
   */
@@ -259,7 +259,7 @@ public:
       @brief    Base implementation - Reads a object pm100 std. sensor and
                 converts the reading into the expected SI unit.
       @param    pm100StdEvent
-                pm100 std. sensor reading, in ppm.
+                pm100 std. sensor reading, in µg/m³.
       @returns  True if the sensor event was obtained successfully, False
                 otherwise.
   */
@@ -271,7 +271,7 @@ public:
       @brief    Base implementation - Reads a object pm10 env. sensor and
                 converts the reading into the expected SI unit.
       @param    pm10EnvEvent
-                pm10 env. sensor reading, in ppm.
+                pm10 env. sensor reading, in µg/m³.
       @returns  True if the sensor event was obtained successfully, False
                 otherwise.
   */
@@ -281,7 +281,7 @@ public:
       @brief    Base implementation - Reads a object pm25 env. sensor and
                 converts the reading into the expected SI unit.
       @param    pm25EnvEvent
-                pm25 env. sensor reading, in ppm.
+                pm25 env. sensor reading, in µg/m³.
       @returns  True if the sensor event was obtained successfully, False
                 otherwise.
   */
@@ -291,7 +291,7 @@ public:
       @brief    Base implementation - Reads a object pm100 env. sensor and
                 converts the reading into the expected SI unit.
       @param    pm100EnvEvent
-                pm100 env. sensor reading, in ppm.
+                pm100 env. sensor reading, in µg/m³.
       @returns  True if the sensor event was obtained successfully, False
                 otherwise.
   */

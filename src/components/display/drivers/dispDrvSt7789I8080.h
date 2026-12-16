@@ -7,7 +7,9 @@
  * Targets the LilyGo T-Display-S3 (1.9" 170x320 IPS, ESP32-S3), but carries no
  * hardcoded panel geometry: width/height/rotation come from the Add message's
  * DisplayProperties, and every pin (data bus, cs/dc/rst/wr/rd, backlight,
- * panel power) comes from the protobuf. The only fixed numbers are the ST7789
+ * panel power) comes from the caller. Not used by the firmware until the
+ * ParallelPinDescriptor protobuf lands, see WS_DISPLAY_PARALLEL_INTERFACES in
+ * ../hardware.h. The only fixed numbers are the ST7789
  * silicon's 240x320 RAM extent, used to centre a smaller panel (e.g. the
  * 170-wide LilyGo lands at column offset 35) — panels run inverted (IPS).
  *
@@ -90,8 +92,7 @@ public:
     }
     // TODO: once the backlight routes through the digital/pwm controllers
     // (see begin()), release it there instead of driving the pin directly.
-    if (_pin_bl >= 0)
-      digitalWrite(_pin_bl, _bl_active_low ? HIGH : LOW);
+    setBacklight(false);
     // Release the owned power rail (display Remove/replace deletes the driver,
     // so the panel powers down with it). Pass-through pins never reach here.
     if (_pin_power >= 0)
@@ -167,13 +168,11 @@ public:
     // Turn on backlight.
     // TODO: route the backlight through the digital/pwm controllers instead
     // of raw digitalWrite, so it is runtime-controllable (on/off + PWM
-    // brightness) from the broker. The v2 proto already carries the hook:
-    // ws_display_Add.backlight (ws_display_BacklightConfig, a oneof of
-    // ws_digital_Add / ws_pwm_Add) — wire that config into the respective
-    // controller and have this driver stop owning the pin.
-    if (_pin_bl >= 0) {
-      pinMode(_pin_bl, OUTPUT);
-      digitalWrite(_pin_bl, _bl_active_low ? LOW : HIGH);
+    // brightness) from the broker. The display Add no longer carries a
+    // backlight (Wippersnapper_Protobuf#247), so the pin would be added as
+    // its own digital/pwm component and this driver would stop owning it.
+    if (hasBacklight()) {
+      setBacklight(true);
       WS_DEBUG_PRINTLN("[display] Backlight ON");
     }
 

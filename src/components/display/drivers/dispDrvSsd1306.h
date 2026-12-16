@@ -7,7 +7,7 @@
  * please support Adafruit and open-source hardware by purchasing
  * products from Adafruit!
  *
- * Copyright (c) Brent Rubell for Adafruit Industries 2025
+ * Copyright (c) Brent Rubell for Adafruit Industries 2025-2026
  *
  * MIT license, all text here must be included in any redistribution.
  *
@@ -48,7 +48,8 @@ public:
   */
   ~dispDrvSsd1306() {
     if (_display != nullptr) {
-      _display->ssd1306_command(SSD1306_DISPLAYOFF);
+      if (!_skip_shutdown)
+        setPower(false);
       delete _display;
       _display = nullptr;
     }
@@ -68,6 +69,8 @@ public:
     }
     if (!_display->begin(SSD1306_SWITCHCAPVCC, _address))
       return false;
+    // Apply rotation (0-3, 90deg clockwise increments)
+    _display->setRotation(_rotation);
     // Clear the buffer
     _display->clearDisplay();
     // Configure the text size and color
@@ -136,6 +139,21 @@ public:
       _display->print(message[i]);
       _display->display();
     }
+  }
+
+  /*!
+      @brief    Turns the SSD1306 panel on or off. The panel keeps its RAM
+                while off, so turning it back on restores the last frame.
+      @param    on
+                  True to turn the panel on, False to turn it off.
+  */
+  void setPower(bool on) override {
+    if (_display == nullptr)
+      return;
+    if (on)
+      _display->ssd1306_command(SSD1306_DISPLAYON);
+    else
+      _display->ssd1306_command(SSD1306_DISPLAYOFF);
   }
 
 protected:
