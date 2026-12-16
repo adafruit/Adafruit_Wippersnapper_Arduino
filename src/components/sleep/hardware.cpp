@@ -82,7 +82,8 @@ static SleepyDogPull rp_wake_pull =
 
 /// Deep sleep reboots, so the sleep state that must survive it is kept in
 /// SleepyDog's two persist() words (watchdog / powman scratch registers):
-/// word 0 = WS_RP_PERSIST_MAGIC | sleep mode << 20 | sleep cycles (20 bits),
+/// word 0 = WS_RP_PERSIST_MAGIC | sleep mode << 22 (2 bits) | wake level << 21
+///          | wake pin << 15 (6 bits) | sleep cycles (15 bits, wraps),
 /// word 1 = soft RTC counter (offline mode).
 #define WS_RP_PERSIST_MAGIC 0x57000000u
 #define WS_RP_PERSIST_MAGIC_MASK 0xFF000000u ///< Bits of the magic in word 0
@@ -100,9 +101,13 @@ SleepHardware::SleepHardware() {
     sleep_mode = ws_sleep_SleepMode_S_DEEP;
     if (Watchdog.persist(words, SLEEPYDOG_PERSIST_WORDS, false) &&
         (words[0] & WS_RP_PERSIST_MAGIC_MASK) == WS_RP_PERSIST_MAGIC) {
-      sleep_mode = (ws_sleep_SleepMode)((words[0] >> 20) & 0xF);
-      sleep_cycles = words[0] & 0xFFFFF;
+      sleep_mode = (ws_sleep_SleepMode)((words[0] >> 22) & 0x3);
+      sleep_cycles = words[0] & 0x7FFF;
       cnt_soft_rtc = words[1];
+      if (_wake_reason == SLEEPYDOG_WAKE_DEEP_PIN) {
+        rp_wake_pin = (words[0] >> 15) & 0x3F;
+        rp_wake_mode = ((words[0] >> 21) & 1) ? RISING : FALLING;
+      }
     }
   }
   CalculateSleepDuration();
@@ -140,6 +145,47 @@ void SleepHardware::GetSleepWakeupCause() {
   // SLEEPYDOG_WAKE_NONE after a reset or a failed sleep, the DEEP_ reasons
   // from boot after a deep sleep wake until the next sleep
   _wake_reason = Watchdog.wakeReason(&_slept_ms);
+#endif
+}
+
+/*!
+    @brief  Gets the pin that woke the device, if a pin did, and the level
+            that triggered the wakeup. Call right after waking, the next
+            sleep config may arm another pin.
+    @param  pin
+            Out: the pin number.
+    @param  level
+            Out: the electrical level that woke the device, True for HIGH.
+    @return True if a pin woke the device, False for any other wakeup cause.
+*/
+bool SleepHardware::GetWakePin(uint8_t *pin, bool *level) {
+#ifdef ARDUINO_ARCH_ESP32
+  // ESP32-C3/C5/C6 wake on GPIO, the others on ext0, RegisterExt0Wakeup()
+  // arms either. It stored the pin and level in RTC memory, which also
+  // survives deep sleep.
+  if (_wakeup_cause != ESP_SLEEP_WAKEUP_EXT0 &&
+      _wakeup_cause != ESP_SLEEP_WAKEUP_GPIO)
+    return false;
+  int32_t pin_num = WsPinNameToNum(ext0_config_rtc.pin);
+  if (pin_num == WS_PIN_INVALID)
+    return false;
+  *pin = (uint8_t)pin_num;
+  *level = ext0_config_rtc.level;
+  return true;
+#elif defined(WS_RP_SLEEP)
+  // In RAM after a light sleep, restored from persist() after a deep sleep
+  if ((_wake_reason != SLEEPYDOG_WAKE_PIN &&
+       _wake_reason != SLEEPYDOG_WAKE_DEEP_PIN) ||
+      rp_wake_pin < 0)
+    return false;
+  *pin = (uint8_t)rp_wake_pin;
+  *level = rp_wake_mode == RISING;
+  return true;
+#else
+  // The RP2350's legacy sleep doesn't track what woke it
+  (void)pin;
+  (void)level;
+  return false;
 #endif
 }
 
@@ -561,12 +607,21 @@ SleepHardware::RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
     pull = SLEEPYDOG_PULL_DOWN;
   }
 #ifdef ARDUINO_ARCH_RP2350
-  // RP2350 erratum E9: a pin pulled down internally latches near 2 V once
-  // driven high, so a rising edge wake never comes back (SleepyDog refuses it)
-  if (use_pin && pin_level && pull == SLEEPYDOG_PULL_DOWN) {
+  // RP2350 erratum E9, fixed in chip stepping A4 (boot ROM version 4): a pin
+  // pulled down internally latches near 2 V once driven high, so a rising
+  // edge wake never comes back (SleepyDog refuses it)
+  if (use_pin && pin_level && pull == SLEEPYDOG_PULL_DOWN &&
+      rp2350_rom_version() < 4) {
     return "RP2350 erratum E9: a wake pin with the internal pull-down can not "
            "wake on HIGH, fit an external pull-down (no pull) or wake on LOW "
            "with a pull-up";
+  }
+  // The RP2350 can't power down with the wake pin at its wake level, where
+  // these pins idle (SleepyDog refuses it with SLEEPYDOG_ERR_IDLE_EDGE)
+  if (deep && use_pin &&
+      pull == (pin_level ? SLEEPYDOG_PULL_UP : SLEEPYDOG_PULL_DOWN)) {
+    return "RP2350 deep sleep: a wake pin with a pull-up can only wake on "
+           "LOW, one with a pull-down only on HIGH";
   }
 #endif
 
@@ -635,20 +690,27 @@ void SleepHardware::RadioOn() {
             RegisterRpWakeup(), powering the WiFi chip off first. A deep
             sleep persists the sleep state, drops USB and reboots on wake. A
             pin wake light sleep disconnects USB from the host and reconnects
-            it on wake.
+            it on wake. An RP2350 can't deep sleep while the wake pin is at
+            its wake level (a held button): it light sleeps until the pin is
+            released first, or until the timer, if one is armed too.
             SleepyDog stops a watchdog started with Watchdog.enable() for the
             sleep and re-arms it after a light sleep; a deep sleep wakes with
             it off.
-    @return 0 after a light sleep. A deep sleep only returns on error. An
-            error is a SLEEPYDOG_ERR_* or PICO_ERROR_* code.
+    @return 0 after a light sleep. A deep sleep only returns on error, or 0
+            if the timer ran out while the wake pin was held. An error is a
+            SLEEPYDOG_ERR_* or PICO_ERROR_* code.
 */
 int SleepHardware::StartRpSleep() {
   const bool deep = GetSleepMode() == ws_sleep_SleepMode_S_DEEP;
   if (deep) {
     uint32_t words[SLEEPYDOG_PERSIST_WORDS] = {
-        WS_RP_PERSIST_MAGIC | ((uint32_t)(sleep_mode & 0xF) << 20) |
-            (sleep_cycles & 0xFFFFF),
+        WS_RP_PERSIST_MAGIC | ((uint32_t)(sleep_mode & 0x3) << 22) |
+            (sleep_cycles & 0x7FFF),
         cnt_soft_rtc};
+    if (rp_wake_pin >= 0) {
+      words[0] |= ((uint32_t)(rp_wake_mode == RISING) << 21) |
+                  ((uint32_t)(rp_wake_pin & 0x3F) << 15);
+    }
     Watchdog.persist(words, SLEEPYDOG_PERSIST_WORDS, true);
     // RP2040 deep sleep parks unused pins: keep the power-enable pins
     // DisableExternalComponents() drove, or a pull could power a rail again
@@ -672,59 +734,63 @@ int SleepHardware::StartRpSleep() {
   RadioOff();
   WS_PRINTER.flush();
 
-  int rc;
-  if (deep) {
+  // A timed light sleep keeps the clocks and USB running (tested on a Pico W).
+  // A pin wake stops the clocks: USB stays attached but goes silent and the
+  // host fails the port (Windows after ~40 s). Deep sleep drops USB and wakes
+  // through a reboot. Disconnect from the host before either, so it sees a
+  // clean unplug and enumerates the wake.
 #ifdef USE_TINYUSB
-    // Deep sleep drops USB and wakes through a reboot: disconnect from the
-    // host first so it sees a clean unplug and enumerates the wake
-    if (TinyUSBDevice.mounted()) {
-      TinyUSBDevice.detach();
-    }
-#endif
-    delay(5); // let USB and the host settle, as SleepyDog advises
-    if (rp_wake_pin >= 0) {
-      rc = Watchdog.deepSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull,
-                                      rp_wake_ms);
-    } else {
-      rc = Watchdog.deepSleep(rp_wake_ms);
-    }
-    // Only reached if the deep sleep was refused
-#ifdef USE_TINYUSB
-    TinyUSBDevice.attach();
-    delay(10); // let the reconnect settle before using the port again
-#endif
-  } else {
-    // A timed light sleep keeps the clocks and USB running (tested on a Pico
-    // W). A pin wake stops the clocks: USB stays attached but goes silent and
-    // the host fails the port (Windows after ~40 s), so disconnect from the
-    // host first and reconnect once awake, as deep sleep does.
-#ifdef USE_TINYUSB
-    bool usb_detached = false;
-    if (rp_wake_pin >= 0 && TinyUSBDevice.mounted()) {
-      TinyUSBDevice.detach();
-      delay(5); // let the host see the disconnect before the clocks stop
-      usb_detached = true;
-    }
-#endif
-    if (rp_wake_pin >= 0) {
-      rc = Watchdog.lightSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull,
-                                       rp_wake_ms);
-    } else {
-      rc = Watchdog.lightSleep(rp_wake_ms);
-    }
-#ifdef USE_TINYUSB
-    if (usb_detached) {
-      TinyUSBDevice.attach();
-      // The host takes a moment to enumerate the port again and a terminal
-      // to reopen it: wait (2 s at most) so the wake logs aren't lost
-      uint32_t start = millis();
-      while (!(TinyUSBDevice.mounted() && Serial) && millis() - start < 2000) {
-        Ws->_wdt->feed();
-        delay(10);
-      }
-    }
-#endif
+  bool usb_detached = false;
+  if ((deep || rp_wake_pin >= 0) && TinyUSBDevice.mounted()) {
+    TinyUSBDevice.detach();
+    usb_detached = true;
   }
+#endif
+  delay(5); // let USB and the host settle, as SleepyDog advises
+
+  int rc;
+  if (deep && rp_wake_pin >= 0) {
+    uint32_t ms = rp_wake_ms;
+    rc =
+        Watchdog.deepSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull, ms);
+    while (rc == SLEEPYDOG_ERR_PIN_ACTIVE) {
+      // RP2350 with the button held: light sleep until it is released (or the
+      // timer), returning would go online just to be refused again
+      uint32_t slept_ms = 0;
+      rc = Watchdog.lightSleepUntilPin(
+          rp_wake_pin, rp_wake_mode == FALLING ? HIGH : LOW, rp_wake_pull, ms);
+      if (rc != SLEEPYDOG_OK ||
+          Watchdog.wakeReason(&slept_ms) == SLEEPYDOG_WAKE_TIMER)
+        break;
+      delay(20); // let the button settle
+      if (ms > 0) {
+        // Deep sleep for the rest of the timer, at least its 10 ms minimum
+        ms = (ms > slept_ms + 10) ? ms - slept_ms : 10;
+      }
+      rc = Watchdog.deepSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull,
+                                      ms);
+    }
+  } else if (deep) {
+    rc = Watchdog.deepSleep(rp_wake_ms);
+  } else if (rp_wake_pin >= 0) {
+    rc = Watchdog.lightSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull,
+                                     rp_wake_ms);
+  } else {
+    rc = Watchdog.lightSleep(rp_wake_ms);
+  }
+
+#ifdef USE_TINYUSB
+  if (usb_detached) {
+    TinyUSBDevice.attach();
+    // The host takes a moment to enumerate the port again and a terminal to
+    // reopen it: wait (2 s at most) so the wake logs aren't lost
+    uint32_t start = millis();
+    while (!(TinyUSBDevice.mounted() && Serial) && millis() - start < 2000) {
+      Ws->_wdt->feed();
+      delay(10);
+    }
+  }
+#endif
   return rc;
 }
 #endif // WS_RP_SLEEP

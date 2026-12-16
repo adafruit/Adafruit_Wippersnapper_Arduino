@@ -34,6 +34,9 @@ SleepController::SleepController() {
 #else
   _has_ext_pwr_components = false;
 #endif
+
+  // A deep sleep wake is a boot, so this is the first chance to note it
+  noteWakePin();
 }
 
 /*!
@@ -44,6 +47,18 @@ SleepController::~SleepController() {
     delete _sleep_hardware;
   if (_sleep_model)
     delete _sleep_model;
+}
+
+/*!
+    @brief  If a pin woke the device, hands it and the level that did to the
+            digital controller, to publish once online. Call right after
+            waking, before the checkin can change the sleep config.
+*/
+void SleepController::noteWakePin() {
+  uint8_t pin = 0;
+  bool level = false;
+  if (_sleep_hardware->GetWakePin(&pin, &level))
+    Ws->digital_controller->SetWakeLevel(pin, level);
 }
 
 /*!
@@ -161,6 +176,7 @@ void SleepController::WakeFromLightSleep() {
     return;
   WS_DEBUG_PRINTLN("[sleep] Woke up from light sleep!");
 #endif
+  noteWakePin();
 
 #if defined(ARDUINO_ARCH_ESP32) && !(defined(CONFIG_IDF_TARGET_ESP32C3) ||     \
                                      defined(CONFIG_IDF_TARGET_ESP32C5) ||     \
@@ -574,10 +590,13 @@ void SleepController::StartSleep() {
 #ifdef USE_STATUS_LED
     digitalWrite(STATUS_LED_PIN, LOW);
 #endif
-    // Does not return on success: the board reboots on wake
+    // Deep sleep reboots on wake, so this only returns on an error, or if the
+    // timer ran out while the wake pin was held, see StartRpSleep()
     int rc = _sleep_hardware->StartRpSleep();
-    WS_DEBUG_PRINT("[sleep] ERROR: Deep sleep failed: ");
-    WS_DEBUG_PRINTLNVAR(Watchdog.sleepErrorString(rc));
+    if (rc != SLEEPYDOG_OK) {
+      WS_DEBUG_PRINT("[sleep] ERROR: Deep sleep failed: ");
+      WS_DEBUG_PRINTLNVAR(Watchdog.sleepErrorString(rc));
+    }
 #else
     WS_DEBUG_PRINTLN("[sleep] ERROR: RP2350 does not support deep sleep mode, "
                      "cannot enter deep sleep.");

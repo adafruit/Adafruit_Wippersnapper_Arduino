@@ -64,6 +64,7 @@ public:
   uint32_t GetTimerDuration();
   void SetSleepEnterTime();
   void GetSleepWakeupCause();
+  bool GetWakePin(uint8_t *pin, bool *level);
   // Storage API for RTC timestamps
   uint32_t GetPrvSoftRtcCounter();
   void StoreSoftRtcCounter(uint32_t counter);
