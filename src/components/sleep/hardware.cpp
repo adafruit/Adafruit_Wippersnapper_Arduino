@@ -78,6 +78,38 @@ void SleepHardware::GetSleepWakeupCause() {
 #endif
 }
 
+/*!
+    @brief  Gets the pin that woke the device, if a pin did, and the level
+            that triggered the wakeup. Call right after waking, the next
+            sleep config may arm another pin.
+    @param  pin
+            Out: the pin number.
+    @param  level
+            Out: the electrical level that woke the device, True for HIGH.
+    @return True if a pin woke the device, False for any other wakeup cause.
+*/
+bool SleepHardware::GetWakePin(uint8_t *pin, bool *level) {
+#ifdef ARDUINO_ARCH_ESP32
+  // ESP32-C3/C5/C6 wake on GPIO, the others on ext0, RegisterExt0Wakeup()
+  // arms either. It stored the pin and level in RTC memory, which also
+  // survives deep sleep.
+  if (_wakeup_cause != ESP_SLEEP_WAKEUP_EXT0 &&
+      _wakeup_cause != ESP_SLEEP_WAKEUP_GPIO)
+    return false;
+  int32_t pin_num = WsPinNameToNum(ext0_config_rtc.pin);
+  if (pin_num == WS_PIN_INVALID)
+    return false;
+  *pin = (uint8_t)pin_num;
+  *level = ext0_config_rtc.level;
+  return true;
+#else
+  // The RP2350's wakeup cause isn't tracked
+  (void)pin;
+  (void)level;
+  return false;
+#endif
+}
+
 #ifdef ARDUINO_ARCH_ESP32
 /*!
     @brief  Returns the esp_sleep_source_t wakeup cause.
