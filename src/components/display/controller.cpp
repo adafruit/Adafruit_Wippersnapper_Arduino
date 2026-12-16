@@ -27,6 +27,8 @@ DisplayController::~DisplayController() { RemoveAll(); }
 */
 void DisplayController::RemoveAll() {
   for (int i = 0; i < _num_displays; i++) {
+    // Deleting an EPD blanks it, which blocks for a full refresh
+    Ws->_wdt->feed();
     delete _displays[i];
     _displays[i] = nullptr;
   }
@@ -434,7 +436,10 @@ bool DisplayController::Handle_Display_Remove(ws_display_Remove *msg) {
     return false;
   }
   WS_DEBUG_PRINTLN("[display] Removing display");
+  // Removing an EPD blanks it, which blocks for a full refresh
+  Ws->_wdt->feed();
   bool did_remove = removeExistingDisplay(&msg->descriptor);
+  Ws->_wdt->feed();
   if (!did_remove) {
     WS_DEBUG_PRINTLN("[display] WARNING: Display not found");
     PublishDisplayComponentError(msg->descriptor,
@@ -470,7 +475,11 @@ bool DisplayController::Handle_Display_Write(ws_display_Write *msg) {
 }
 
 /*!
-    @brief  Updates the status bar on all displays every 60 seconds.
+    @brief  Shows content drawn since the last call on the EPDs, at most one
+            panel per call, and updates the status bar on all displays every
+            60 seconds. The Add and Write handlers only draw into an EPD's
+            buffer: they run inside the MQTT callback, where a refresh per
+            handler kept the loop blocked until the watchdog reset the board.
     @param  rssi  The current WiFi RSSI.
     @param  is_connected  Whether MQTT is currently connected.
 */
@@ -478,17 +487,39 @@ void DisplayController::update(int32_t rssi, bool is_connected) {
   if (_num_displays == 0)
     return;
 
+  // TODO: Get actual battery level if available
+  uint8_t battery_charge_level = 100;
+
+  for (uint8_t i = 0; i < _num_displays; i++) {
+    if (_displays[i] && _displays[i]->isRefreshPending()) {
+      // The icons can be brought up to date in the same refresh
+      _displays[i]->updateStatusBar(rssi, battery_charge_level, is_connected);
+      _displays[i]->refresh();
+      // Let the loop service MQTT before another panel blocks it
+      return;
+    }
+  }
+
   unsigned long now = millis();
   if (now - _last_bar_update < ONE_MINUTE_IN_MS)
     return;
   _last_bar_update = now;
-  // TODO: Get actual battery level if available
-  uint8_t battery_charge_level = 100;
   for (uint8_t i = 0; i < _num_displays; i++) {
     if (_displays[i]) {
       WS_DEBUG_PRINTLN("[display] Updating status bar...");
       _displays[i]->updateStatusBar(rssi, battery_charge_level, is_connected);
     }
+  }
+}
+
+/*!
+    @brief  Shows everything drawn but not yet on an EPD. Called before
+            sleep, as update() only runs while awake.
+*/
+void DisplayController::flush() {
+  for (uint8_t i = 0; i < _num_displays; i++) {
+    if (_displays[i] && _displays[i]->isRefreshPending())
+      _displays[i]->refresh();
   }
 }
 

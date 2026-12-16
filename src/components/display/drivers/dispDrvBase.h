@@ -28,6 +28,9 @@
   4 ///< Spacing between status bar icons in pixels
 #define EPD_STATUS_BAR_ICON_MARGIN                                             \
   5 ///< Margin from edge of display to status bar icons in pixels
+/// Least time between EPD refreshes made only for the status bar icons: 3 min,
+/// the panels' recommended full refresh interval
+#define EPD_BAR_REFRESH_MS 180000
 
 /*!
     @brief  Abstract base class for display drivers.
@@ -185,7 +188,83 @@ public:
   */
   virtual void updateStatusBar(int8_t rssi, uint8_t bat, bool mqtt_status) {}
 
+  /*!
+      @brief  Checks if drawn content is waiting for refresh(). Only EPDs defer
+              their refresh, other drivers draw straight to the panel.
+      @return True if refresh() should be called, False otherwise.
+  */
+  bool isRefreshPending() const { return _refresh_pending; }
+
+  /*!
+      @brief  Sends the drawn buffer to the panel. Blocks until an EPD's full
+              refresh ends, about 15-20 s on a panel with no busy pin.
+  */
+  void refresh() {
+    pushFrame();
+    _refresh_pending = false;
+    _last_refresh = millis();
+  }
+
 protected:
+  /*! @brief Pushes the driver's buffer to the panel, see refresh(). */
+  virtual void pushFrame() {}
+
+  /*!
+      @brief  Picks the EPD status bar's WiFi icon.
+      @param  rssi  WiFi RSSI value.
+      @return The icon bitmap.
+  */
+  static const unsigned char *epdWifiIcon(int8_t rssi) {
+    if (rssi >= -50)
+      return epd_bmp_wifi_full;
+    if (rssi >= -60)
+      return epd_bmp_wifi_fair;
+    if (rssi >= -70)
+      return epd_bmp_wifi_weak;
+    return epd_bmp_wifi_no_signal;
+  }
+
+  /*!
+      @brief  Redraws an EPD's status bar icons that no longer match the
+              current state, and marks the panel for a refresh.
+      @param  gfx          The EPD to draw on.
+      @param  rssi         Current WiFi RSSI value.
+      @param  mqtt_status  True if MQTT is connected.
+  */
+  void updateEpdStatusBar(Adafruit_GFX *gfx, int8_t rssi, bool mqtt_status) {
+    const unsigned char *wifi_icon = epdWifiIcon(rssi);
+    // Only a different icon is worth a refresh. The 5 dBm margin stops RSSI
+    // noise around a threshold from swapping it back and forth.
+    bool update_rssi = abs(rssi - _statusbar_rssi) >= 5 &&
+                       wifi_icon != epdWifiIcon(_statusbar_rssi);
+    bool update_mqtt = mqtt_status != _statusbar_mqtt_connected;
+    if (!update_rssi && !update_mqtt)
+      return;
+    // A refresh can block for long enough to drop MQTT. Refreshing for that
+    // icon straight away would drop it again, so wait between refreshes made
+    // only for the icons. They are free when a refresh is pending anyway.
+    if (!_refresh_pending && millis() - _last_refresh < EPD_BAR_REFRESH_MS)
+      return;
+    if (update_mqtt) {
+      gfx->fillRect(_statusbar_icon_cloud_x, _statusbar_icons_y,
+                    EPD_STATUS_BAR_ICON_SZ, EPD_STATUS_BAR_ICON_SZ, EPD_WHITE);
+      gfx->drawBitmap(
+          _statusbar_icon_cloud_x, _statusbar_icons_y,
+          mqtt_status ? epd_bmp_cloud_online : epd_bmp_cloud_offline,
+          EPD_STATUS_BAR_ICON_SZ, EPD_STATUS_BAR_ICON_SZ, EPD_BLACK);
+      _statusbar_mqtt_connected = mqtt_status;
+    }
+    if (update_rssi) {
+      gfx->fillRect(_statusbar_icon_wifi_x, _statusbar_icons_y,
+                    EPD_STATUS_BAR_ICON_SZ, EPD_STATUS_BAR_ICON_SZ, EPD_WHITE);
+      gfx->drawBitmap(_statusbar_icon_wifi_x, _statusbar_icons_y, wifi_icon,
+                      EPD_STATUS_BAR_ICON_SZ, EPD_STATUS_BAR_ICON_SZ,
+                      EPD_BLACK);
+      _statusbar_rssi = rssi;
+    }
+    _refresh_pending = true;
+  }
+
   /*!
       @brief  Parses a display-write token at the given index.
       @param  message       Input message buffer.
@@ -260,15 +339,21 @@ protected:
   int16_t _width;              ///< Display width
   int16_t _height;             ///< Display height
   uint8_t _rotation = 0;       ///< Display rotation (0-3)
+  /// True if an EPD's buffer is not shown yet
+  bool _refresh_pending = false;
+  /// millis() when the last refresh() ended
+  unsigned long _last_refresh = 0;
 
   /*! @brief Cached status bar layout and state. */
-  int _statusbar_icons_y;         ///< Y position of status bar icons
-  int _statusbar_icon_battery_x;  ///< X position of battery icon
-  int _statusbar_icon_wifi_x;     ///< X position of WiFi icon
-  int _statusbar_icon_cloud_x;    ///< X position of cloud icon
-  int8_t _statusbar_rssi;         ///< Last RSSI value
-  uint8_t _statusbar_bat;         ///< Last battery level percentage
-  bool _statusbar_mqtt_connected; ///< Last MQTT connection status
+  int _statusbar_icons_y;        ///< Y position of status bar icons
+  int _statusbar_icon_battery_x; ///< X position of battery icon
+  int _statusbar_icon_wifi_x;    ///< X position of WiFi icon
+  int _statusbar_icon_cloud_x;   ///< X position of cloud icon
+  /// RSSI the WiFi icon shows, 0 = the full signal drawStatusBar() starts with
+  int8_t _statusbar_rssi = 0;
+  uint8_t _statusbar_bat; ///< Last battery level percentage
+  /// MQTT state the cloud icon shows, drawStatusBar() starts with online
+  bool _statusbar_mqtt_connected = true;
 };
 
 #endif // WS_DISP_DRV_BASE_H

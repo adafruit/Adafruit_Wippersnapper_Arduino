@@ -70,6 +70,8 @@ public:
   void drawStatusBar(const char *io_username);
   void updateStatusBar(int8_t rssi, uint8_t bat, bool mqtt_connected);
   void initialise(const char *aio_user);
+  bool isRefreshPending();
+  void refresh();
   void publishAndLogError(const char *error);
   void publishAndLogError(const __FlashStringHelper *error);
 

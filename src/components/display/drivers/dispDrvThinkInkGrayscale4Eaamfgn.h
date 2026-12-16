@@ -72,7 +72,7 @@ public:
     if (!_display)
       return;
     _display->drawBitmap(0, 0, epd_bitmap_ws_logo_296128, 296, 128, EPD_BLACK);
-    _display->display();
+    _refresh_pending = true;
   }
 
   /*!
@@ -82,7 +82,7 @@ public:
   void drawStatusBar(const char *io_username) override {
     if (!_display)
       return;
-    _display->clearBuffer();
+    // Drawn over the splash, which shares this refresh
     _display->fillRect(0, 0, _display->width(), EPD_STATUS_BAR_HEIGHT,
                        EPD_BLACK);
     _display->fillRect(EPD_STATUS_BAR_BORDER, EPD_STATUS_BAR_BORDER,
@@ -113,7 +113,7 @@ public:
     _display->drawBitmap(_statusbar_icon_battery_x, _statusbar_icons_y,
                          epd_bmp_bat_full, EPD_STATUS_BAR_ICON_SZ,
                          EPD_STATUS_BAR_ICON_SZ, EPD_BLACK);
-    _display->display();
+    _refresh_pending = true;
   }
 
   /*!
@@ -123,39 +123,8 @@ public:
       @param  mqtt_status  True if MQTT is connected.
   */
   void updateStatusBar(int8_t rssi, uint8_t bat, bool mqtt_status) override {
-    if (!_display)
-      return;
-    bool update_rssi = abs(rssi - _statusbar_rssi) >= 5;
-    bool update_mqtt = mqtt_status != _statusbar_mqtt_connected;
-    if (!update_rssi && !update_mqtt)
-      return;
-    if (update_mqtt) {
-      _display->fillRect(_statusbar_icon_cloud_x, _statusbar_icons_y,
-                         EPD_STATUS_BAR_ICON_SZ, EPD_STATUS_BAR_ICON_SZ,
-                         EPD_WHITE);
-      _display->drawBitmap(
-          _statusbar_icon_cloud_x, _statusbar_icons_y,
-          mqtt_status ? epd_bmp_cloud_online : epd_bmp_cloud_offline,
-          EPD_STATUS_BAR_ICON_SZ, EPD_STATUS_BAR_ICON_SZ, EPD_BLACK);
-      _statusbar_mqtt_connected = mqtt_status;
-    }
-    if (update_rssi) {
-      const unsigned char *wifi_icon = epd_bmp_wifi_no_signal;
-      if (rssi >= -50)
-        wifi_icon = epd_bmp_wifi_full;
-      else if (rssi >= -60)
-        wifi_icon = epd_bmp_wifi_fair;
-      else if (rssi >= -70)
-        wifi_icon = epd_bmp_wifi_weak;
-      _display->fillRect(_statusbar_icon_wifi_x, _statusbar_icons_y,
-                         EPD_STATUS_BAR_ICON_SZ, EPD_STATUS_BAR_ICON_SZ,
-                         EPD_WHITE);
-      _display->drawBitmap(_statusbar_icon_wifi_x, _statusbar_icons_y,
-                           wifi_icon, EPD_STATUS_BAR_ICON_SZ,
-                           EPD_STATUS_BAR_ICON_SZ, EPD_BLACK);
-      _statusbar_rssi = rssi;
-    }
-    _display->display();
+    if (_display)
+      updateEpdStatusBar(_display, rssi, mqtt_status);
   }
 
   void writeMessage(const char *message) override {
@@ -187,7 +156,13 @@ public:
       }
       _display->print(message[i]);
     }
-    _display->display();
+    _refresh_pending = true;
+  }
+
+protected:
+  void pushFrame() override {
+    if (_display)
+      _display->display();
   }
 
 private:
