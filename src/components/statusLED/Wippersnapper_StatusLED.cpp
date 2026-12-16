@@ -23,10 +23,9 @@ Adafruit_NeoPixel *statusPixel = new Adafruit_NeoPixel(
 #endif
 
 #ifdef USE_STATUS_DOTSTAR
-Adafruit_DotStar *statusPixelDotStar =
-    new Adafruit_DotStar(STATUS_DOTSTAR_NUM, STATUS_DOTSTAR_PIN_DATA,
-                         STATUS_DOTSTAR_PIN_CLK,
-                         STATUS_DOTSTAR_DEFAULT_COLOR_ORDER);
+Adafruit_DotStar *statusPixelDotStar = new Adafruit_DotStar(
+    STATUS_DOTSTAR_NUM, STATUS_DOTSTAR_PIN_DATA, STATUS_DOTSTAR_PIN_CLK,
+    STATUS_DOTSTAR_DEFAULT_COLOR_ORDER);
 #endif
 
 /*!
