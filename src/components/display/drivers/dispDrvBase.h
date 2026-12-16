@@ -28,8 +28,8 @@
   4 ///< Spacing between status bar icons in pixels
 #define EPD_STATUS_BAR_ICON_MARGIN                                             \
   5 ///< Margin from edge of display to status bar icons in pixels
-/// Least time between EPD refreshes made only for the status bar icons: 3 min,
-/// the panels' recommended full refresh interval
+/*! @brief Least time between EPD refreshes made only for the status bar icons:
+    3 min, the panels' recommended full refresh interval. */
 #define EPD_BAR_REFRESH_MS 180000
 
 /*!
@@ -339,9 +339,9 @@ protected:
   int16_t _width;              ///< Display width
   int16_t _height;             ///< Display height
   uint8_t _rotation = 0;       ///< Display rotation (0-3)
-  /// True if an EPD's buffer is not shown yet
+  /*! @brief True if an EPD's buffer is not shown yet. */
   bool _refresh_pending = false;
-  /// millis() when the last refresh() ended
+  /*! @brief millis() when the last refresh() ended. */
   unsigned long _last_refresh = 0;
 
   /*! @brief Cached status bar layout and state. */
@@ -349,10 +349,12 @@ protected:
   int _statusbar_icon_battery_x; ///< X position of battery icon
   int _statusbar_icon_wifi_x;    ///< X position of WiFi icon
   int _statusbar_icon_cloud_x;   ///< X position of cloud icon
-  /// RSSI the WiFi icon shows, 0 = the full signal drawStatusBar() starts with
+  /*! @brief RSSI the WiFi icon shows, 0 = the full signal drawStatusBar()
+      starts with. */
   int8_t _statusbar_rssi = 0;
   uint8_t _statusbar_bat; ///< Last battery level percentage
-  /// MQTT state the cloud icon shows, drawStatusBar() starts with online
+  /*! @brief MQTT state the cloud icon shows, drawStatusBar() starts with
+      online. */
   bool _statusbar_mqtt_connected = true;
 };
 
