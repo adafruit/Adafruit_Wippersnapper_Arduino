@@ -510,12 +510,14 @@ void DigitalController::update(bool force) {
         continue;
     }
 
-    if (!EncodePublishPinEvent(pin, pin->GetPinValue())) {
+    // The value read above, so the value marked sent is the one published
+    bool value = pin->GetPinValue();
+    if (!EncodePublishPinEvent(pin, value)) {
       WS_DEBUG_PRINTLN("[digital] ERROR: Unable to record pin value!");
       pin->ResetSendFlag();
       continue;
     }
-    pin->MarkSent(pin->GetPinValue());
+    pin->MarkSent(value);
   }
 }
 
