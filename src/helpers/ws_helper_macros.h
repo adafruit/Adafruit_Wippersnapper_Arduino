@@ -5,7 +5,8 @@
 // Same choice as wippersnapper.h, which includes this header after making it
 #ifndef WS_PRINTER
 #if defined(ARDUINO_ARCH_RP2040) && defined(DEBUG_RP2040_PORT)
-// UAT ONLY (provisional): see helpers/ws_log_mirror.h
+// A build with a core debug port (FQBN dbgport, e.g. Serial1 on GP0/GP1)
+// writes the log there too, see helpers/ws_log_mirror.h
 #include "ws_log_mirror.h"
 #define WS_PRINTER WsLog ///< Where debug messages will be printed
 #else

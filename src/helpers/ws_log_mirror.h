@@ -7,8 +7,6 @@
  * dbgport=Serial1 the log also goes out of UART0 on GP0/GP1, so it survives
  * USB dropping around a sleep.
  *
- * UAT ONLY for now: the class and object names are provisional.
- *
  * Adafruit invests time and resources providing this open source code,
  * please support Adafruit and open-source hardware by purchasing
  * products from Adafruit!
@@ -43,6 +41,13 @@ public:
 };
 
 extern WsLogMirror WsLog; ///< The debug log when a core debug port is set
+
+void WsLogBootWarning();
+#else
+/*!
+    @brief  Nothing to warn about without a core debug port.
+*/
+inline void WsLogBootWarning() {}
 #endif
 
 #endif // WS_LOG_MIRROR_H

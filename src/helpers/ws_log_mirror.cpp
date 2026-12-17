@@ -51,4 +51,27 @@ void WsLogMirror::flush() {
   }
   DEBUG_RP2040_PORT.flush();
 }
+
+/*!
+    @brief  Warns at boot when the debug log takes Serial1, which the UART
+            component also uses: UART components are refused in this build.
+*/
+void WsLogBootWarning() {
+  if ((const void *)&DEBUG_RP2040_PORT != (const void *)&Serial1) {
+    return;
+  }
+#if defined(PIN_SERIAL1_TX) && defined(PIN_SERIAL1_RX)
+  WS_DEBUG_PRINT("[ws:boot] WARNING: the debug log uses Serial1 (TX GP");
+  WS_DEBUG_PRINTVAR((int)PIN_SERIAL1_TX);
+  WS_DEBUG_PRINT(", RX GP");
+  WS_DEBUG_PRINTVAR((int)PIN_SERIAL1_RX);
+  WS_DEBUG_PRINTLN(", 115200), so UART components won't work in this build.");
+#else
+  WS_DEBUG_PRINTLN("[ws:boot] WARNING: the debug log uses Serial1 (115200), "
+                   "so UART components won't work in this build.");
+#endif
+  WS_DEBUG_PRINTLN("[ws:boot] To debug a UART component, move the Serial1 "
+                   "pins or the UART component's pins in the board "
+                   "definition, or use a build without the debug port.");
+}
 #endif
