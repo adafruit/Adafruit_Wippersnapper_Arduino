@@ -866,6 +866,29 @@ void DisplayHardware::initialise(const char *aio_user) {
 }
 
 /*!
+    @brief  Checks if this display has drawn content that refresh() has to
+            show (EPD only).
+    @return True if a refresh is pending, False otherwise.
+*/
+bool DisplayHardware::isRefreshPending() {
+  return _drvDisp && _drvDisp->isRefreshPending();
+}
+
+/*!
+    @brief  Shows the drawn content on the panel. An EPD blocks for its whole
+            refresh, so the watchdog is fed on both sides of it.
+*/
+void DisplayHardware::refresh() {
+  if (!_drvDisp)
+    return;
+  WS_DEBUG_PRINT("[display] Refreshing panel: ");
+  WS_DEBUG_PRINTLNVAR(_name);
+  Ws->_wdt->feed();
+  _drvDisp->refresh();
+  Ws->_wdt->feed();
+}
+
+/*!
     @brief  Writes a Display Write message to the display.
     @param  msg  The Display Write message to render.
     @return True if the write succeeded, False otherwise.
