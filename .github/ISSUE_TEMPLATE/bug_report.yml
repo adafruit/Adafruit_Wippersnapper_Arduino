@@ -1,0 +1,126 @@
+name: Bug report
+description: Create a bug report to help us improve WipperSnapper Arduino
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+
+        Before you file, please search [existing issues](https://github.com/adafruit/Adafruit_Wippersnapper_Arduino/issues) to check whether this has already been reported.
+
+  - type: input
+    id: firmware-version
+    attributes:
+      label: Firmware version
+      description: Shown on the device page on Adafruit IO, and printed in the serial monitor when the device boots.
+      placeholder: e.g. v1.0.0-beta.134 or v2.0.0-beta.1
+    validations:
+      required: true
+
+  - type: input
+    id: board
+    attributes:
+      label: Board
+      description: Exact name of the board running WipperSnapper.
+      placeholder: e.g. Adafruit Feather ESP32-S3 TFT or Adafruit QT Py ESP32-S2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      description: Which part(s) of WipperSnapper does this involve? Select all that apply.
+      multiple: true
+      options:
+        - Provisioning and Setup (secrets.json file, installer)
+        - Connecting to Adafruit IO (WiFi, MQTT, Adafruit IO account)
+        - Digital output (i.e: LEDs, relays)
+        - Digital input (i.e: buttons, switches)
+        - Analog input (i.e: potentiometers, sensors)
+        - I2C sensors (i.e: BME280, SHT31)
+        - UART sensors (i.e: PM2.5 Air Quality sensor, GPS modules)
+        - OneWire (i.e: DS18x20)
+        - PWM (i.e: LED dimming, motor control)
+        - Servo (i.e: SG90, MG90S)
+        - Pixels (i.e: NeoPixel, DotStar)
+        - Displays (i.e: OLED, TFT, E-Ink)
+        - Sleep mode (i.e: deep sleep, light sleep)
+        - Offline mode (i.e: SD card logging)
+        - Status LED (i.e: built-in LED indicator)
+        - Device page or Adafruit IO web UI
+        - Other or I'm not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what the bug is, and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: How can we make this happen on our own hardware? The more specific the better!
+      placeholder: |
+        1. Add component '...' on the device page
+        2. Set the period to '...'
+        3. Wait for '...'
+        4. See error
+    validations:
+      required: true
+
+  - type: dropdown
+    id: reproducibility
+    attributes:
+      label: How often does this happen?
+      options:
+        - Every time
+        - Sometimes
+        - It happened once, I'm unable to reproduce it again
+    validations:
+      required: true
+
+  - type: textarea
+    id: components
+    attributes:
+      label: Components attached on Adafruit IO
+      description: List every component set up on the WipperSnapper device page
+      placeholder: |
+        - BME280 @ 0x77, temperature + humidity, every 30s
+        - Push button on D5, pull-up, on change
+    validations:
+      required: true
+
+  - type: textarea
+    id: serial-log
+    attributes:
+      label: Serial monitor output
+      description: |
+        If you have it, include it here.
+        Paste the serial output from boot until the problem appears (115200 baud). This is the most helpful thing you can include.
+        **Remove your WiFi password and Adafruit IO key before pasting.**
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or video
+      description: Drag images or videos in here if they help explain the problem (device page, display output, wiring).
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Power source (USB, battery), browser and OS used for Adafruit IO, recent changes, or anything else that might help.
+    validations:
+      required: false
