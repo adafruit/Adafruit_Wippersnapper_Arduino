@@ -783,13 +783,12 @@ bool WipperSnapper_Component_I2C::initI2CDevice(
     _sen5x->configureDriver(msgDeviceInitReq);
     drivers.push_back(_sen5x);
     WS_DEBUG_PRINTLN("SEN5X Initialized Successfully!");
-  } else if ((strcmp("sen6x", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen60", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen63C", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen65", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen66", msgDeviceInitReq->i2c_device_name) == 0) ||
-             (strcmp("sen68", msgDeviceInitReq->i2c_device_name) == 0)) {
-    _sen6x = new WipperSnapper_I2C_Driver_SEN6X(this->_i2c, i2cAddress);
+  } else if ((strcasecmp("sen6x", msgDeviceInitReq->i2c_device_name) == 0) ||
+             (Sen6xDevice::findModel(msgDeviceInitReq->i2c_device_name) !=
+              nullptr)) {
+    // sen60, sen62, sen63c, sen65, sen66, sen68, sen69c, or sen6x to detect
+    _sen6x = new WipperSnapper_I2C_Driver_SEN6X(
+        this->_i2c, i2cAddress, msgDeviceInitReq->i2c_device_name);
     if (!_sen6x->begin()) {
       WS_DEBUG_PRINTLN("ERROR: Failed to initialize SEN6X!");
       _busStatusResponse =
@@ -1350,10 +1349,12 @@ void WipperSnapper_Component_I2C::displayDeviceEventMessage(
     case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_PM100_STD:
     case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_CO2:
     case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_ECO2:
+    case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPM:
       snprintf(buffer, 100, "[I2C: %x] Read: %0.3f ppm\n",
                (unsigned int)sensorAddress, value);
       break;
     case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_TVOC:
+    case wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPB:
       snprintf(buffer, 100, "[I2C: %x] Read: %0.3f ppb\n",
                (unsigned int)sensorAddress, value);
       break;
@@ -1564,6 +1565,30 @@ void WipperSnapper_Component_I2C::update() {
                       wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_TVOC, "TVOC",
                       " ppb", event, &sensors_event_t::tvoc,
                       sensorsReturningFalse, retries);
+
+      // Gas concentration (ppb) sensor
+      sensorEventRead(
+          iter, curTime, &msgi2cResponse,
+          &WipperSnapper_I2C_Driver::getEventGasConcentrationPPB,
+          &WipperSnapper_I2C_Driver::getSensorGasConcentrationPPBPeriod,
+          &WipperSnapper_I2C_Driver::getSensorGasConcentrationPPBPeriodPrv,
+          &WipperSnapper_I2C_Driver::setSensorGasConcentrationPPBPeriodPrv,
+          wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPB,
+          "Gas Concentration", " ppb", event,
+          &sensors_event_t::gas_concentration_ppb, sensorsReturningFalse,
+          retries);
+
+      // Gas concentration (ppm) sensor
+      sensorEventRead(
+          iter, curTime, &msgi2cResponse,
+          &WipperSnapper_I2C_Driver::getEventGasConcentrationPPM,
+          &WipperSnapper_I2C_Driver::getSensorGasConcentrationPPMPeriod,
+          &WipperSnapper_I2C_Driver::getSensorGasConcentrationPPMPeriodPrv,
+          &WipperSnapper_I2C_Driver::setSensorGasConcentrationPPMPeriodPrv,
+          wippersnapper_i2c_v1_SensorType_SENSOR_TYPE_GAS_CONCENTRATION_PPM,
+          "Gas Concentration", " ppm", event,
+          &sensors_event_t::gas_concentration_ppm, sensorsReturningFalse,
+          retries);
 
       // Altitude sensor
       sensorEventRead(iter, curTime, &msgi2cResponse,
