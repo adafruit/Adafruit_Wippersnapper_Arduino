@@ -611,21 +611,15 @@ SleepHardware::RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
            "wake on HIGH, fit an external pull-down (no pull) or wake on LOW "
            "with a pull-up";
   }
-  // The RP2350 can't power down with the wake pin at its wake level, where
-  // these pins idle (SleepyDog refuses it with SLEEPYDOG_ERR_IDLE_EDGE)
-  if (deep && use_pin &&
-      pull == (pin_level ? SLEEPYDOG_PULL_UP : SLEEPYDOG_PULL_DOWN)) {
-    return "RP2350 deep sleep: a wake pin with a pull-up can only wake on "
-           "LOW, one with a pull-down only on HIGH";
-  }
 #endif
 
-  // KNOWN LIMITATION (adafruit/Adafruit_Wippersnapper_Arduino#1240): the
-  // pin is armed as an edge, yet an RP2040 deep sleep with the pin left at
-  // its wake level (e.g. a door left open) was seen to wake again every 2-3 s,
-  // looping through WiFi and a checkin; why isn't known yet. RP2350 deep
-  // sleep avoids it by light sleeping until the pin is released, see
-  // StartRpSleep().
+  // Armed as an edge. A deep sleep with the pin already at its wake level,
+  // or past the edge (e.g. a door left open), would wake again at once and
+  // loop through WiFi and a checkin (adafruit/Adafruit_Wippersnapper_Arduino
+  // #1240): SleepyDog refuses it with SLEEPYDOG_ERR_PIN_ACTIVE on both chips,
+  // and StartRpSleep() light sleeps until the pin is released instead. Where
+  // a pin idles isn't decided by its pull (a switch to GND with a pull-up
+  // idles low), so the pull isn't checked here.
   rp_wake_ms = timer_ms;
   rp_wake_pin = use_pin ? pin : -1;
   rp_wake_mode = pin_level ? RISING : FALLING;
@@ -691,9 +685,10 @@ void SleepHardware::RadioOn() {
             RegisterRpWakeup(), powering the WiFi chip off first. A deep
             sleep persists the sleep state, drops USB and reboots on wake. A
             pin wake light sleep disconnects USB from the host and reconnects
-            it on wake. An RP2350 can't deep sleep while the wake pin is at
-            its wake level (a held button): it light sleeps until the pin is
-            released first, or until the timer, if one is armed too.
+            it on wake. SleepyDog refuses a deep sleep while the wake pin is
+            at its wake level (a held button, a door left open): it light
+            sleeps until the pin is released first, or until the timer, if
+            one is armed too (RP2350 only).
             SleepyDog stops a watchdog started with Watchdog.enable() for the
             sleep and re-arms it after a light sleep; a deep sleep wakes with
             it off.
@@ -755,7 +750,7 @@ int SleepHardware::StartRpSleep() {
     rc =
         Watchdog.deepSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull, ms);
     while (rc == SLEEPYDOG_ERR_PIN_ACTIVE) {
-      // RP2350 with the button held: light sleep until it is released (or the
+      // Pin held at its wake level: light sleep until it is released (or the
       // timer), returning would go online just to be refused again
       uint32_t slept_ms = 0;
       rc = Watchdog.lightSleepUntilPin(
