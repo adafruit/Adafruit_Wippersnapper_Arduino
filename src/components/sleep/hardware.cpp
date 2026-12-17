@@ -540,6 +540,15 @@ const char *SleepHardware::GetEspSleepExt0PinName() {
 }
 
 /*!
+    @brief  Forgets the stored ext0 wakeup config, so GetEspSleepExt0PinName()
+            returns nullptr until RegisterExt0Wakeup() arms a pin again.
+*/
+void SleepHardware::ClearEspSleepExt0() {
+  memset(&ext0_config_rtc, 0, sizeof(ext0_config_rtc));
+  ext0_pull_direction_rtc = ws_digital_Direction_D_INPUT;
+}
+
+/*!
     @brief  Retrieves the wakeup level from the last ext0 wakeup config that was
             successfully armed, stored in RTC memory.
     @return The stored ext0 wakeup level (True for HIGH, False for LOW).
