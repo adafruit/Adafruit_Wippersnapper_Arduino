@@ -311,6 +311,12 @@ bool SleepHardware::RegisterExt0Wakeup(const char *pin_name, bool pin_level,
   }
   gpio_num_t pin = (gpio_num_t)pin_num;
 
+  // KNOWN LIMITATION (adafruit/Adafruit_Wippersnapper_Arduino#1240): ext0
+  // and GPIO wakeups are level triggered, so a pin already at its wake level
+  // when the device sleeps (e.g. a door left open) wakes it at once. In deep
+  // sleep each wake is a reboot, so it loops through WiFi and a checkin every
+  // few seconds until the pin changes. Not handled yet, see the issue.
+
 #if defined(CONFIG_IDF_TARGET_ESP32C3) ||                                      \
     defined(CONFIG_IDF_TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6)
   // Configure pull resistor to match the owning component's configuration
