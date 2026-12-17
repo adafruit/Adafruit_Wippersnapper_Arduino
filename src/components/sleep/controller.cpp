@@ -272,6 +272,10 @@ bool SleepController::ConfigureSleep(const ws_sleep_SleepConfig *msg) {
   // source left armed by a previous sleep cycle so only this config applies.
   // ESP_ERR_INVALID_STATE (nothing armed yet) is expected and ignored.
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  // Forget the ext0 pin a previous config stored too, RegisterExt0Wakeup()
+  // stores it again if this config arms one. Left behind under a timer
+  // config, HandleNetFSMFailure() re-armed that pin instead of the timer.
+  _sleep_hardware->ClearEspSleepExt0();
 #endif
   if (msg->has_timer) {
 // Configure timer-based wakeup source

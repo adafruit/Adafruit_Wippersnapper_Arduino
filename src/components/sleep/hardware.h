@@ -45,6 +45,7 @@ public:
                           ws_digital_Direction pull_direction);
   esp_sleep_source_t GetEspSleepSource();
   const char *GetEspSleepExt0PinName();
+  void ClearEspSleepExt0();
   bool GetEspSleepExt0Level();
   ws_digital_Direction GetEspSleepExt0PullDirection();
 #endif
