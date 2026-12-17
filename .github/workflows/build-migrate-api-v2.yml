@@ -63,11 +63,12 @@ on:
 env:
   CI_ARDUINO_REF: ci-wippersnapper
   # TEMP: Adafruit SleepyDog with the RP2040/RP2350 sleep API
-  # (adafruit/Adafruit_SleepyDog#74), cloned into the sketchbook as
+  # (adafruit/Adafruit_SleepyDog#76 rp-sleep-usb-safety, which includes #74's
+  # rp-sleep-method-api), cloned into the sketchbook as
   # libraries/Adafruit_SleepyDog: that folder name matches the header, so
   # arduino-cli picks it over the Library Manager copy (1.8.4). Remove once a
   # SleepyDog release has the API.
-  SLEEPYDOG_REF: rp-sleep-method-api
+  SLEEPYDOG_REF: rp-sleep-usb-safety
 
 jobs:
   nanopb-warm:
