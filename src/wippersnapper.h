@@ -185,7 +185,7 @@
 #endif
 
 #define WS_VERSION                                                             \
-  "2.0.0-alpha.33" ///< WipperSnapper app. version (semver-formatted)
+  "2.0.0-alpha.34" ///< WipperSnapper app. version (semver-formatted)
 
 // Timeouts and intervals
 #define WS_BROKER_KEEPALIVE_MS                                                 \
