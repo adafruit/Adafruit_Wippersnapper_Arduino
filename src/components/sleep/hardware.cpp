@@ -620,6 +620,12 @@ SleepHardware::RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
   }
 #endif
 
+  // KNOWN LIMITATION (adafruit/Adafruit_Wippersnapper_Arduino#1240): the
+  // pin is armed as an edge, yet an RP2040 deep sleep with the pin left at
+  // its wake level (e.g. a door left open) was seen to wake again every 2-3 s,
+  // looping through WiFi and a checkin; why isn't known yet. RP2350 deep
+  // sleep avoids it by light sleeping until the pin is released, see
+  // StartRpSleep().
   rp_wake_ms = timer_ms;
   rp_wake_pin = use_pin ? pin : -1;
   rp_wake_mode = pin_level ? RISING : FALLING;
