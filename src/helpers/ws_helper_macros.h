@@ -1,8 +1,18 @@
 #ifndef WS_HELPER_MACROS_H
 #define WS_HELPER_MACROS_H
 
-#define WS_DEBUG          ///< Define to enable debugging to serial terminal
+#define WS_DEBUG ///< Define to enable debugging to serial terminal
+// Same choice as wippersnapper.h, which includes this header after making it
+#ifndef WS_PRINTER
+#if defined(ARDUINO_ARCH_RP2040) && defined(DEBUG_RP2040_PORT)
+// A build with a core debug port (FQBN dbgport, e.g. Serial1 on GP0/GP1)
+// writes the log there too, see helpers/ws_log_mirror.h
+#include "ws_log_mirror.h"
+#define WS_PRINTER WsLog ///< Where debug messages will be printed
+#else
 #define WS_PRINTER Serial ///< Where debug messages will be printed
+#endif
+#endif
 
 // Define actual debug output functions when necessary.
 #ifdef WS_DEBUG

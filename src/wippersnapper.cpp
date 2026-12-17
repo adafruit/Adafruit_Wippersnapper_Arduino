@@ -266,6 +266,8 @@ void wippersnapper::provision() {
   WS_DEBUG_PRINTLN("[ws:boot] ERROR: protobuf bundle version missing "
                    "(src/protos/VERSION not found at build time)");
 #endif
+  // A debug-port build that takes Serial1 can't run UART components
+  WsLogBootWarning();
   // Publish the global Ws pointer and create the controllers
   _init();
 
@@ -1299,6 +1301,8 @@ void wippersnapper::connect() {
   WS_DEBUG_PRINTLN("[ws:boot] ERROR: protobuf bundle version missing "
                    "(src/protos/VERSION not found at build time)");
 #endif
+  // A debug-port build that takes Serial1 can't run UART components
+  WsLogBootWarning();
   // Dump device info to the serial monitor
   PrintDeviceInfo();
 
