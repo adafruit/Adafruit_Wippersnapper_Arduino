@@ -428,6 +428,12 @@ bool SleepHardware::RegisterExt0Wakeup(const char *pin_name, bool pin_level,
   }
   gpio_num_t pin = (gpio_num_t)pin_num;
 
+  // KNOWN LIMITATION (adafruit/Adafruit_Wippersnapper_Arduino#1240): ext0
+  // and GPIO wakeups are level triggered, so a pin already at its wake level
+  // when the device sleeps (e.g. a door left open) wakes it at once. In deep
+  // sleep each wake is a reboot, so it loops through WiFi and a checkin every
+  // few seconds until the pin changes. Not handled yet, see the issue.
+
 #if defined(CONFIG_IDF_TARGET_ESP32C3) ||                                      \
     defined(CONFIG_IDF_TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6)
   // Configure pull resistor to match the owning component's configuration
@@ -616,15 +622,15 @@ SleepHardware::RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
            "wake on HIGH, fit an external pull-down (no pull) or wake on LOW "
            "with a pull-up";
   }
-  // The RP2350 can't power down with the wake pin at its wake level, where
-  // these pins idle (SleepyDog refuses it with SLEEPYDOG_ERR_IDLE_EDGE)
-  if (deep && use_pin &&
-      pull == (pin_level ? SLEEPYDOG_PULL_UP : SLEEPYDOG_PULL_DOWN)) {
-    return "RP2350 deep sleep: a wake pin with a pull-up can only wake on "
-           "LOW, one with a pull-down only on HIGH";
-  }
 #endif
 
+  // Armed as an edge. A deep sleep with the pin already at its wake level,
+  // or past the edge (e.g. a door left open), would wake again at once and
+  // loop through WiFi and a checkin (adafruit/Adafruit_Wippersnapper_Arduino
+  // #1240): SleepyDog refuses it with SLEEPYDOG_ERR_PIN_ACTIVE on both chips,
+  // and StartRpSleep() light sleeps until the pin is released instead. Where
+  // a pin idles isn't decided by its pull (a switch to GND with a pull-up
+  // idles low), so the pull isn't checked here.
   rp_wake_ms = timer_ms;
   rp_wake_pin = use_pin ? pin : -1;
   rp_wake_mode = pin_level ? RISING : FALLING;
@@ -690,9 +696,10 @@ void SleepHardware::RadioOn() {
             RegisterRpWakeup(), powering the WiFi chip off first. A deep
             sleep persists the sleep state, drops USB and reboots on wake. A
             pin wake light sleep disconnects USB from the host and reconnects
-            it on wake. An RP2350 can't deep sleep while the wake pin is at
-            its wake level (a held button): it light sleeps until the pin is
-            released first, or until the timer, if one is armed too.
+            it on wake. SleepyDog refuses a deep sleep while the wake pin is
+            at its wake level (a held button, a door left open): it light
+            sleeps until the pin is released first, or until the timer, if
+            one is armed too (RP2350 only).
             SleepyDog stops a watchdog started with Watchdog.enable() for the
             sleep and re-arms it after a light sleep; a deep sleep wakes with
             it off.
@@ -754,7 +761,7 @@ int SleepHardware::StartRpSleep() {
     rc =
         Watchdog.deepSleepUntilPin(rp_wake_pin, rp_wake_mode, rp_wake_pull, ms);
     while (rc == SLEEPYDOG_ERR_PIN_ACTIVE) {
-      // RP2350 with the button held: light sleep until it is released (or the
+      // Pin held at its wake level: light sleep until it is released (or the
       // timer), returning would go online just to be refused again
       uint32_t slept_ms = 0;
       rc = Watchdog.lightSleepUntilPin(
