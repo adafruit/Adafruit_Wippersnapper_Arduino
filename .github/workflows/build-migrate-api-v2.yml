@@ -1586,6 +1586,15 @@ jobs:
           - arduino-platform: "picow_rp2350_tinyusb_debug"
             core: rp2040
             extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
+          # UAT ONLY (DO NOT MERGE): the Pico W / Pico 2 W debug builds with the
+          # core's debug port on Serial1 (UART0, GP0 TX / GP1 RX, 115200) and debug
+          # level Core. WipperSnapper's log goes there as well as to USB.
+          - arduino-platform: "picow_rp2040_tinyusb_serial1_debug"
+            core: rp2040
+            extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
+          - arduino-platform: "picow_rp2350_tinyusb_serial1_debug"
+            core: rp2040
+            extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
           - arduino-platform: "pico_rp2040_tinyusb_debug"
             core: rp2040
             extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
@@ -1646,6 +1655,20 @@ jobs:
           path: ci
       - name: Install CI-Arduino
         run: bash ci/actions_install.sh
+      # UAT ONLY (DO NOT MERGE): ci-arduino has no *_serial1_debug platforms. Add them to
+      # this run's copy of its platform list: the matching *_debug FQBN with the core's
+      # debug port on Serial1 and debug level Core.
+      - name: "UAT ONLY: register the Serial1 debug variants"
+        if: contains(matrix.arduino-platform, '_serial1_debug')
+        run: |
+          cat >> ci/all_platforms.py <<'EOF'
+
+          # UAT ONLY: the Pico W / Pico 2 W debug builds with the log on Serial1
+          for _base in ("picow_rp2040_tinyusb_debug", "picow_rp2350_tinyusb_debug"):
+              _fqbn = ALL_PLATFORMS[_base][0].replace("dbgport=Disabled", "dbgport=Serial1").replace("dbglvl=None", "dbglvl=Core")
+              ALL_PLATFORMS[_base.replace("_debug", "_serial1_debug")] = [_fqbn] + list(ALL_PLATFORMS[_base][1:])
+          EOF
+          cd ci && python3 -c "from all_platforms import ALL_PLATFORMS as A; f = A['${{ matrix.arduino-platform }}'][0]; print(f); assert 'dbgport=Serial1' in f and 'dbglvl=Core' in f"
       - name: Restore cached core downloads
         id: cache-core
         uses: actions/cache/restore@v6
@@ -1682,6 +1705,18 @@ jobs:
         run: |
           sed -i 's/^#define WS_DEBUG_PROTO 0 /#define WS_DEBUG_PROTO 1 /' src/wippersnapper.h
           grep -q '^#define WS_DEBUG_PROTO 1 ' src/wippersnapper.h
+      # UAT ONLY (DO NOT MERGE): as in build-rp2040, patch the released core (6.5.0)
+      # with earlephilhower/arduino-pico#3687 before ci-arduino installs it.
+      - name: "UAT ONLY: rp2040 core + earlephilhower/arduino-pico#3687"
+        if: matrix.core == 'rp2040'
+        run: |
+          URL=https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+          arduino-cli core update-index --additional-urls "$URL"
+          arduino-cli core install rp2040:rp2040 --additional-urls "$URL"
+          d=$(ls -d "$HOME"/.arduino15/packages/rp2040/hardware/rp2040/*/ | sort -V | tail -1)
+          echo "rp2040 core: $d"
+          patch -d "$d" -p1 < .github/uat/arduino-pico-3687.patch
+          grep -n "_staLinkUpDelayMs" "$d/cores/rp2040/cyw43_wrappers.cpp"
       - name: Build dev platform
         run: python3 ci/build_platform.py ${{ matrix.arduino-platform }} --build_timeout 48000
       - name: Key core downloads by installed core versions
