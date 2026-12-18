@@ -309,6 +309,18 @@ void statusLEDFade(uint32_t color, int numFades = 3) {
 }
 
 /*!
+    @brief    Briefly flashes the status LED green to indicate the board
+              is connected and running the app loop, then turns it off.
+    @param    durationMs
+              How long the LED stays lit, in milliseconds.
+*/
+void statusLEDFlashConnected(int durationMs) {
+  setStatusLEDColor(LED_CONNECTED);
+  delay(durationMs);
+  setStatusLEDColor(WS_COLOR_RGB32_BLACK);
+}
+
+/*!
     @brief    Converts the a ws_led_status_t status state to color.
     @param    statusState
               Hardware's status state.
