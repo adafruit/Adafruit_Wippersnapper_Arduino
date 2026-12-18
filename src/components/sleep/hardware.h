@@ -27,7 +27,7 @@
 #endif
 
 #include "wippersnapper.h"
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
 
 /*!
     @brief  Interface for interacting with hardware's sleep functionality.
@@ -48,6 +48,14 @@ public:
   bool GetEspSleepExt0Level();
   ws_digital_Direction GetEspSleepExt0PullDirection();
 #endif
+#ifdef WS_RP_SLEEP
+  const char *RegisterRpWakeup(uint32_t timer_ms, int pin, bool pin_level,
+                               ws_digital_Direction pull_direction);
+  bool HasRpWakePin();
+  int StartRpSleep();
+  void RadioOn();
+  bool DidWakeFromSleep();
+#endif
   ws_sleep_SleepMode GetSleepMode();
   void SetSleepMode(ws_sleep_SleepMode mode);
   void CalculateSleepDuration();
@@ -56,6 +64,7 @@ public:
   uint32_t GetTimerDuration();
   void SetSleepEnterTime();
   void GetSleepWakeupCause();
+  bool GetWakePin(uint8_t *pin, bool *level);
   // Storage API for RTC timestamps
   uint32_t GetPrvSoftRtcCounter();
   void StoreSoftRtcCounter(uint32_t counter);
@@ -79,11 +88,16 @@ private:
   bool NvsReadStr(const char *key, char *value, size_t max_len);
   bool NvsWriteStr(const char *key, const char *value);
 #endif
-#ifdef ARDUINO_ARCH_RP2350
+#ifdef WS_RP_SLEEP
+  int _wake_reason;   ///< SleepyDogWake value of the last wake
+  uint32_t _slept_ms; ///< Time slept, SLEEPYDOG_SLEPT_UNKNOWN if not measured
+  void RadioOff();
+#endif
+#ifdef WS_RP2350_LEGACY_SLEEP
   bool _did_wake_from_sleep; ///< Whether device woke from sleep (tracked via
                              ///< ws_wdt)
 #endif
 };
 
-#endif // ARDUINO_ARCH_ESP32 || ARDUINO_ARCH_RP2350
+#endif // WS_SLEEP
 #endif // WS_SLEEP_HARDWARE_H

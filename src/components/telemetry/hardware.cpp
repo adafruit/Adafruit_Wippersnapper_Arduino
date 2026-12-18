@@ -238,7 +238,8 @@ int32_t TelemetryHardware::ReadRSSI() { return Ws->getRSSI(); }
             On ESP32 the reset reason is reported per CPU core (one core
             per line, e.g. "CPU0: ...\nCPU1: ..."), reusing the per-core
             rtc_get_reset_reason() approach. RP2040/RP2350 use the Earle
-            Philhower core's chip-level reset reason; SAMD51 reads the RSTC
+            Philhower core's chip-level reset reason, or DeepSleepTimer /
+            DeepSleepPin for a SleepyDog deep sleep wake; SAMD51 reads the RSTC
             reset cause; ESP8266 uses ESP.getResetReason().
     @returns A short human-readable reset reason. May contain multiple
              newline-separated lines on multi-core targets.
@@ -297,6 +298,15 @@ const char *TelemetryHardware::ReadBootReason() {
     reason = "Unknown";
     break;
   }
+#ifdef WS_RP_SLEEP
+  // A deep sleep wake is a reboot (RP2040: by the watchdog), not a crash
+  int wake = Watchdog.wakeReason();
+  if (wake == SLEEPYDOG_WAKE_DEEP_TIMER) {
+    reason = "DeepSleepTimer";
+  } else if (wake == SLEEPYDOG_WAKE_DEEP_PIN) {
+    reason = "DeepSleepPin";
+  }
+#endif
   strncpy(_boot_reason, reason, sizeof(_boot_reason) - 1);
   _boot_reason[sizeof(_boot_reason) - 1] = '\0';
 #elif defined(ARDUINO_ARCH_ESP8266)

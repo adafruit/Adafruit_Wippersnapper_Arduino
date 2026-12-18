@@ -328,7 +328,7 @@ public:
   ServoController *_servo_controller =
       nullptr;                                ///< Instance of Servo controller
   UARTController *_uart_controller = nullptr; ///< Instance of UART controller
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   SleepController *_sleep_controller =
       nullptr; ///< Instance of sleep controller
 #endif
@@ -364,7 +364,7 @@ private:
 
   // Separate loop() functions, depending on power mode
   void loop();
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   void loopSleep();
   void ResetAllControllerFlags();
   unsigned long _loop_start_time =

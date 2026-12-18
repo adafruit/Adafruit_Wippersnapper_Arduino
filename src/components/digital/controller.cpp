@@ -383,11 +383,13 @@ bool DigitalController::Handle_Digital_Write(ws_digital_Write *msg) {
     @brief  Encode and publish a pin event
     @param  pin
             Pointer to the digital pin hardware object.
+    @param  pin_value
+            The logical value to publish.
     @return True if the pin event was successfully encoded and published.
 */
-bool DigitalController::EncodePublishPinEvent(DigitalHardware *pin) {
+bool DigitalController::EncodePublishPinEvent(DigitalHardware *pin,
+                                              bool pin_value) {
   uint8_t pin_num = pin->GetPinNum();
-  bool pin_value = pin->GetPinValue();
 
   // Format pin name: expander pins use "EXP_0xNN_P", native pins use "DN"
   char c_pin_name[20];
@@ -427,19 +429,74 @@ bool DigitalController::EncodePublishPinEvent(DigitalHardware *pin) {
 }
 
 /*!
+    @brief  Notes the pin that woke the device from sleep, and the level that
+            did. update() publishes that level before the pin's live value,
+            as a short press is over by the time the device is online again.
+            Kept until published: by pin number, as the checkin after a wake
+            may re-add the pin.
+    @param  pin_num
+            The host-MCU pin that woke the device.
+    @param  level
+            The electrical level that woke it, True for HIGH.
+*/
+void DigitalController::SetWakeLevel(uint8_t pin_num, bool level) {
+  _has_wake_level = true;
+  _wake_pin = pin_num;
+  _wake_level = level;
+}
+
+/*!
+    @brief  Checks whether a pin woke the device and the level that did is
+            not published yet.
+    @param  pin
+            Pointer to the digital pin hardware object.
+    @return True if the level is still to be published for this pin.
+*/
+bool DigitalController::IsWakePin(DigitalHardware *pin) {
+  return _has_wake_level && pin->GetExpanderDriver() == nullptr &&
+         pin->GetPinNum() == _wake_pin;
+}
+
+/*!
     @brief  Iterates through the digital pins and updates their values
       (if necessary) and publishes the event to the broker.
     @param  force
             If true, forces a read on all pins regardless of timers/events.
 */
 void DigitalController::update(bool force) {
+  if (_has_wake_level) {
+    // Nothing to publish if the wake pin isn't a digital input, e.g. it
+    // belongs to an analog component or the last checkin removed it
+    bool is_input = false;
+    for (size_t i = 0; i < _pins_input.size(); i++)
+      is_input = is_input || IsWakePin(_pins_input[i]);
+    if (!is_input) {
+      WS_DEBUG_PRINTLN("[digital] Wake pin is not a digital input, skipping");
+      _has_wake_level = false;
+    }
+  }
+
   if (_pins_input.empty())
     return;
 
   for (size_t i = 0; i < _pins_input.size(); i++) {
     DigitalHardware *pin = _pins_input[i];
 
-    if (force) {
+    if (IsWakePin(pin)) {
+      // Publish the level that woke the device, then the live value below if
+      // it has changed since
+      bool wake_value = pin->GetLogicalValue(_wake_level);
+      WS_DEBUG_PRINTLN("[digital] Publishing the level that woke the device");
+      if (!EncodePublishPinEvent(pin, wake_value)) {
+        WS_DEBUG_PRINTLN("[digital] ERROR: Unable to record wake level!");
+        pin->ResetSendFlag(); // retried by the next update()
+        continue;
+      }
+      _has_wake_level = false;
+      pin->MarkSent(wake_value);
+      if (pin->ReadValue() == wake_value)
+        continue;
+    } else if (force) {
       if (pin->DidReadSend())
         continue;
       pin->ReadValue();
@@ -453,21 +510,26 @@ void DigitalController::update(bool force) {
         continue;
     }
 
-    if (!EncodePublishPinEvent(pin)) {
+    // The value read above, so the value marked sent is the one published
+    bool value = pin->GetPinValue();
+    if (!EncodePublishPinEvent(pin, value)) {
       WS_DEBUG_PRINTLN("[digital] ERROR: Unable to record pin value!");
       pin->ResetSendFlag();
       continue;
     }
-    pin->MarkSent();
+    pin->MarkSent(value);
   }
 }
 
 /*!
     @brief  SLEEP MODE: Checks if all digital input pins have been read and
-   their values sent.
+   their values sent, and the level that woke the device too.
     @return True if all pins have been read and sent, False otherwise.
 */
 bool DigitalController::UpdateComplete() {
+  // update() publishes it, or drops it if the pin isn't a digital input
+  if (_has_wake_level)
+    return false;
   for (size_t i = 0; i < _pins_input.size(); i++) {
     if (!_pins_input[i]->DidReadSend())
       return false;
