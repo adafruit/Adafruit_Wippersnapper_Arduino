@@ -116,8 +116,8 @@ bool SleepController::handleSleepConfig(ws_sleep_SleepConfig *msg,
   } else {
     WS_DEBUG_PRINTLN("[sleep] WARNING: Unsupported sleep mode");
   }
-  // A failed config arms no wakeup source: stay awake rather than enter a
-  // sleep that fails at once or, in deep sleep, never wakes
+  // A failed config can leave no wakeup source armed, and a light or deep
+  // sleep with none never wakes: stay awake instead
   if (!res) {
     WS_DEBUG_PRINTLN("[sleep] Sleep config failed, staying awake.");
     _sleep_enabled = false;
@@ -622,7 +622,9 @@ void SleepController::HandleNetFSMFailure() {
     if (!_sleep_hardware->RegisterExt0Wakeup(
             ext0_pin, _sleep_hardware->GetEspSleepExt0Level(),
             _sleep_hardware->GetEspSleepExt0PullDirection())) {
-      // Sleeping now would never wake (deep) or return at once (light)
+      // After a deep sleep nothing is armed, so sleeping now would never wake.
+      // The stored config is bad: reboot, which retries the connection, and
+      // let the checkin replace it
       Ws->haltErrorV2(
           "[sleep] ERROR: Failed to re-arm ext0 wakeup, rebooting soon...");
     }
