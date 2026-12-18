@@ -21,10 +21,8 @@
 #include <Adafruit_SH110X.h>
 #include <Arduino.h>
 
-#define OLED_128X64_WING_WIDTH 128 ///< 128x64 OLED FeatherWing width in pixels
-#define OLED_128X64_WING_HEIGHT 64 ///< 128x64 OLED FeatherWing height in pixels
 #define OLED_128X64_WING_ROTATION_90                                           \
-  1 ///< Rotation value for 128x64 FeatherWing landscape orientation
+  1 ///< Rotation offset that makes the 128x64 FeatherWing landscape at rot 0
 
 /*!
     @brief  Class that provides a driver interface for a SH1107 OLED display.
@@ -56,9 +54,15 @@ public:
   }
 
   bool begin() override {
+    uint8_t rotation = _rotation;
     if (strcasecmp(_panel, "128x64featherwing") == 0) {
-      // FeatherWing needs swapped w/h ctor args
+      // The FeatherWing's SH1107 is natively 64x128 (portrait), so it needs
+      // swapped w/h ctor args. Offset the rotation by one step so that
+      // rotation 0 is the wing's natural landscape 128x64 orientation (as in
+      // Adafruit's FeatherWing example, which calls setRotation(1)). Use a
+      // local so that repeated begin() calls never offset twice.
       _display = new Adafruit_SH1107(_height, _width, _i2c);
+      rotation = (rotation + OLED_128X64_WING_ROTATION_90) % 4;
     } else {
       _display = new Adafruit_SH1107(_width, _height, _i2c);
     }
@@ -67,8 +71,7 @@ public:
 
     _display->clearDisplay();
     _display->display();
-    // TODO: Test: do we shift rot by 1 if panel=128x64featherwing?
-    _display->setRotation(_rotation);
+    _display->setRotation(rotation);
     _display->setTextSize(_text_sz);
     _display->setTextColor(SH110X_WHITE);
     _display->setCursor(0, 0);
@@ -82,14 +85,8 @@ public:
     _width = width;
     _height = height;
     _text_sz = text_size;
-    // SH1107 requires rotation 0-3, not degrees
-
-    // TODO: Test: do we switch if panel=128x64featherwing?
-    // _rotation =
-    //     (width == OLED_128X64_WING_WIDTH && height ==
-    //     OLED_128X64_WING_HEIGHT)
-    //         ? OLED_128X64_WING_ROTATION_90
-    //         : 0;
+    // Rotation (0-3) is set separately via setRotation(); the 128x64
+    // FeatherWing landscape offset is applied in begin().
   }
 
   void WriteMessage(const char *message) override {
