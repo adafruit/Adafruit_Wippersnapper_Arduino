@@ -16,7 +16,7 @@
 #define WS_SLEEP_MODEL_H
 
 #include "wippersnapper.h"
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
 
 /*!
     @brief  Provides an interface for creating, encoding, and parsing

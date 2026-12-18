@@ -270,7 +270,7 @@ bool ws_sdcard::InitPCF8523() {
 */
 bool ws_sdcard::InitSoftRTC() {
   _is_soft_rtc = true;
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   // Restore counter from RTC memory if waking from sleep
   if (Ws->_sleep_controller != nullptr &&
       Ws->_sleep_controller->DidWakeFromSleep()) {
@@ -746,7 +746,7 @@ bool ws_sdcard::CreateNewLogFile() {
     return false;
   }
 
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   // Check if we should restore a previous log file (waking from sleep)
   WS_DEBUG_PRINTLN("[SD] Checking for previous log file to restore...");
   if (Ws->_sleep_controller != nullptr) {
@@ -810,7 +810,7 @@ bool ws_sdcard::CreateNewLogFile() {
   WS_DEBUG_PRINTLNVAR(_log_filename);
   _sd_cur_log_files++;
 
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   // Store the new filename for persistence across sleep cycles
   if (Ws->_sleep_controller != nullptr) {
     Ws->_sleep_controller->SetLogFilename(_log_filename);
@@ -837,7 +837,7 @@ bool ws_sdcard::ValidateChecksum(JsonDocument &doc) {
   return true;
 }
 
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
 /*!
     @brief  Parses the sleep configuration from the JSON object.
     @param  sleep_config
@@ -913,7 +913,7 @@ bool ws_sdcard::ApplySleepConfig() {
   return Ws->_sleep_controller->handleSleepConfig(
       Ws->_sleep_controller->GetModel()->GetSleepConfig(), true);
 }
-#endif // ARDUINO_ARCH_ESP32 || ARDUINO_ARCH_RP2350
+#endif // WS_SLEEP
 
 /*!
     @brief  Searches for and parses the JSON configuration file and sets up
@@ -970,7 +970,7 @@ bool ws_sdcard::parseConfigFile() {
   WS_DEBUG_PRINTLN("[SD] Mocking device check-in...");
   CheckIn(exportedFromDevice);
 
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   // Parse sleep configuration, if present
   WS_DEBUG_PRINTLN("[SD] Parsing sleep configuration...");
   JsonObject sleep_config = doc["sleepConfig"][0];
@@ -995,7 +995,7 @@ bool ws_sdcard::parseConfigFile() {
       return false;
     }
   }
-#endif // ARDUINO_ARCH_ESP32 || ARDUINO_ARCH_RP2350
+#endif // WS_SLEEP
 
   WS_DEBUG_PRINTLN("[SD] Configuring RTC...");
 #ifndef OFFLINE_MODE_WOKWI

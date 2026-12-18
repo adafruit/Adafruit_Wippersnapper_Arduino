@@ -20,13 +20,21 @@
 // Debug Flags
 // #DEBUG_PROFILE 1 ///< Enable debug output for function profiling
 // Debug Flags
-#define WS_DEBUG          /**< Define to enable debugging to serial terminal */
+#define WS_DEBUG /**< Define to enable debugging to serial terminal */
+#ifndef WS_PRINTER
+#if defined(ARDUINO_ARCH_RP2040) && defined(DEBUG_RP2040_PORT)
+// A build with a core debug port (FQBN dbgport, e.g. Serial1 on GP0/GP1)
+// writes the log there too, see helpers/ws_log_mirror.h
+#define WS_PRINTER WsLog /**< Where debug messages will be printed */
+#else
 #define WS_PRINTER Serial /**< Where debug messages will be printed */
+#endif
+#endif
 // Set WS_DEBUG_PROTO to 1 (e.g. -DWS_DEBUG_PROTO=1, requires WS_DEBUG) to
 // hex-dump the raw protobuf payload of every incoming BrokerToDevice message
 // and every outgoing DeviceToBroker message to the serial port.
 #ifndef WS_DEBUG_PROTO
-#define WS_DEBUG_PROTO 0 ///< 1 = hex-dump B2D/D2B payloads
+#define WS_DEBUG_PROTO 1 ///< 1 = hex-dump B2D/D2B payloads
 #endif
 
 #define ONE_MINUTE_IN_MS 60000     ///< One minute expressed in milliseconds
@@ -141,6 +149,7 @@
 #include "components/statusLED/Wippersnapper_StatusLED.h"
 #include "helpers/ws_helper_pins.h"
 #include "helpers/ws_helper_status.h"
+#include "helpers/ws_log_mirror.h"
 #include "helpers/ws_wdt.h"
 #include "ws_boards.h"
 #ifdef ARDUINO_ARCH_ESP32
@@ -176,7 +185,7 @@
 #endif
 
 #define WS_VERSION                                                             \
-  "2.0.0-alpha.3" ///< WipperSnapper app. version (semver-formatted)
+  "2.0.0-alpha.34" ///< WipperSnapper app. version (semver-formatted)
 
 // Timeouts and intervals
 #define WS_BROKER_KEEPALIVE_MS                                                 \
@@ -328,7 +337,7 @@ public:
   ServoController *_servo_controller =
       nullptr;                                ///< Instance of Servo controller
   UARTController *_uart_controller = nullptr; ///< Instance of UART controller
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   SleepController *_sleep_controller =
       nullptr; ///< Instance of sleep controller
 #endif
@@ -364,7 +373,7 @@ private:
 
   // Separate loop() functions, depending on power mode
   void loop();
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   void loopSleep();
   void ResetAllControllerFlags();
   unsigned long _loop_start_time =

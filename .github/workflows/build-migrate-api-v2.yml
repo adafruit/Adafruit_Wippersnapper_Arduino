@@ -62,6 +62,13 @@ on:
 
 env:
   CI_ARDUINO_REF: ci-wippersnapper
+  # TEMP: Adafruit SleepyDog with the RP2040/RP2350 sleep API
+  # (adafruit/Adafruit_SleepyDog#76 rp-sleep-usb-safety, which includes #74's
+  # rp-sleep-method-api), cloned into the sketchbook as
+  # libraries/Adafruit_SleepyDog: that folder name matches the header, so
+  # arduino-cli picks it over the Library Manager copy (1.8.4). Remove once a
+  # SleepyDog release has the API.
+  SLEEPYDOG_REF: rp-sleep-usb-safety
 
 jobs:
   nanopb-warm:
@@ -318,6 +325,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/adafruit/Adafruit_HX8357_Library.git /home/runner/Arduino/libraries/Adafruit_HX8357_Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_ILI9341.git /home/runner/Arduino/libraries/Adafruit_ILI9341
           clone_retry --quiet https://github.com/adafruit/Adafruit_STMPE610.git /home/runner/Arduino/libraries/Adafruit_STMPE610
@@ -582,6 +590,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/adafruit/Adafruit_HX8357_Library.git /home/runner/Arduino/libraries/Adafruit_HX8357_Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_ILI9341.git /home/runner/Arduino/libraries/Adafruit_ILI9341
           clone_retry --quiet https://github.com/adafruit/Adafruit_STMPE610.git /home/runner/Arduino/libraries/Adafruit_STMPE610
@@ -748,6 +757,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
       - name: Restore cached nanopb
         id: cache-nanopb-restore
         uses: actions/cache/restore@v6
@@ -904,6 +914,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/adafruit/WiFiNINA.git /home/runner/Arduino/libraries/WiFiNINA
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_TinyUSB_Arduino /home/runner/Arduino/libraries/Adafruit_TinyUSB_Arduino
       - name: Restore cached nanopb
@@ -1030,6 +1041,7 @@ jobs:
         run: |
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_SPIFlash.git /home/runner/Arduino/libraries/Adafruit_SPIFlash
           clone_retry --quiet https://github.com/adafruit/Adafruit_TinyUSB_Arduino /home/runner/Arduino/libraries/Adafruit_TinyUSB_Arduino
@@ -1049,6 +1061,18 @@ jobs:
           # Copy files to WipperSnapper's src/nanopb directory
           cp nanopb/pb_common.* nanopb/pb_encode.* nanopb/pb_decode.* src/nanopb
           mv nanopb/pb.h src/nanopb/nanopb.pb.h
+      # UAT ONLY (DO NOT MERGE): the released core (6.5.0) doesn't have earlephilhower/arduino-pico#3687
+      # (CYW43: start DHCP after the join completes). Install the core first, so ci-arduino's own
+      # `core install` finds it and leaves it, then patch it.
+      - name: "UAT ONLY: rp2040 core + earlephilhower/arduino-pico#3687"
+        run: |
+          URL=https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+          arduino-cli core update-index --additional-urls "$URL"
+          arduino-cli core install rp2040:rp2040 --additional-urls "$URL"
+          d=$(ls -d "$HOME"/.arduino15/packages/rp2040/hardware/rp2040/*/ | sort -V | tail -1)
+          echo "rp2040 core: $d"
+          patch -d "$d" -p1 < .github/uat/arduino-pico-3687.patch
+          grep -n "_staLinkUpDelayMs" "$d/cores/rp2040/cyw43_wrappers.cpp"
       - name: build RP2040 platforms
         run: python3 ci/build_platform.py ${{ matrix.arduino-platform }} --build_timeout 48000
       - name: Key core downloads by installed core versions
@@ -1145,6 +1169,7 @@ jobs:
         run: |
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
       - name: Restore cached nanopb
         id: cache-nanopb-restore
@@ -1300,6 +1325,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
           clone_retry --quiet https://github.com/adafruit/Adafruit_HX8357_Library.git /home/runner/Arduino/libraries/Adafruit_HX8357_Library
           clone_retry --quiet https://github.com/adafruit/Adafruit_ILI9341.git /home/runner/Arduino/libraries/Adafruit_ILI9341
           clone_retry --quiet https://github.com/adafruit/Adafruit_STMPE610.git /home/runner/Arduino/libraries/Adafruit_STMPE610
@@ -1457,6 +1483,7 @@ jobs:
           source .github/scripts/retry.sh
           clone_retry --quiet https://github.com/pstolarz/Arduino-Temperature-Control-Library.git /home/runner/Arduino/libraries/Arduino-Temperature-Control-Library
           clone_retry --quiet https://github.com/pstolarz/OneWireNg.git /home/runner/Arduino/libraries/OneWireNg
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
       - name: Restore cached nanopb
         id: cache-nanopb-restore
         uses: actions/cache/restore@v6
@@ -1560,6 +1587,16 @@ jobs:
           - arduino-platform: "picow_rp2350_tinyusb_debug"
             core: rp2040
             extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
+          # Pico W / Pico 2 W debug builds with the core's debug port on Serial1
+          # (UART0, GP0 TX / GP1 RX, 115200) at debug level Core. The
+          # WipperSnapper log goes there as well as to USB, so it survives USB
+          # dropping around a sleep. UART components are refused in these builds.
+          - arduino-platform: "picow_rp2040_tinyusb_serial1_debug"
+            core: rp2040
+            extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
+          - arduino-platform: "picow_rp2350_tinyusb_serial1_debug"
+            core: rp2040
+            extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
           - arduino-platform: "pico_rp2040_tinyusb_debug"
             core: rp2040
             extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
@@ -1620,6 +1657,20 @@ jobs:
           path: ci
       - name: Install CI-Arduino
         run: bash ci/actions_install.sh
+      # ci-arduino has no *_serial1_debug platforms. Add them to this run's copy of
+      # its platform list: the matching *_debug FQBN with the core's debug port on
+      # Serial1 and debug level Core.
+      - name: Register the Serial1 debug variants
+        if: contains(matrix.arduino-platform, '_serial1_debug')
+        run: |
+          cat >> ci/all_platforms.py <<'EOF'
+
+          # Pico W / Pico 2 W debug builds with the log on Serial1
+          for _base in ("picow_rp2040_tinyusb_debug", "picow_rp2350_tinyusb_debug"):
+              _fqbn = ALL_PLATFORMS[_base][0].replace("dbgport=Disabled", "dbgport=Serial1").replace("dbglvl=None", "dbglvl=Core")
+              ALL_PLATFORMS[_base.replace("_debug", "_serial1_debug")] = [_fqbn] + list(ALL_PLATFORMS[_base][1:])
+          EOF
+          cd ci && python3 -c "from all_platforms import ALL_PLATFORMS as A; f = A['${{ matrix.arduino-platform }}'][0]; print(f); assert 'dbgport=Serial1' in f and 'dbglvl=Core' in f"
       - name: Restore cached core downloads
         id: cache-core
         uses: actions/cache/restore@v6
@@ -1635,6 +1686,7 @@ jobs:
           for lib in $EXTRA_LIBS; do
             clone_retry --quiet "https://github.com/$lib.git" "/home/runner/Arduino/libraries/${lib#*/}"
           done
+          clone_retry --quiet --depth 1 --branch "$SLEEPYDOG_REF" https://github.com/adafruit/Adafruit_SleepyDog.git /home/runner/Arduino/libraries/Adafruit_SleepyDog
       - name: Restore cached nanopb
         id: cache-nanopb-restore
         uses: actions/cache/restore@v6
@@ -1655,6 +1707,18 @@ jobs:
         run: |
           sed -i 's/^#define WS_DEBUG_PROTO 0 /#define WS_DEBUG_PROTO 1 /' src/wippersnapper.h
           grep -q '^#define WS_DEBUG_PROTO 1 ' src/wippersnapper.h
+      # UAT ONLY (DO NOT MERGE): as in build-rp2040, patch the released core (6.5.0)
+      # with earlephilhower/arduino-pico#3687 before ci-arduino installs it.
+      - name: "UAT ONLY: rp2040 core + earlephilhower/arduino-pico#3687"
+        if: matrix.core == 'rp2040'
+        run: |
+          URL=https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+          arduino-cli core update-index --additional-urls "$URL"
+          arduino-cli core install rp2040:rp2040 --additional-urls "$URL"
+          d=$(ls -d "$HOME"/.arduino15/packages/rp2040/hardware/rp2040/*/ | sort -V | tail -1)
+          echo "rp2040 core: $d"
+          patch -d "$d" -p1 < .github/uat/arduino-pico-3687.patch
+          grep -n "_staLinkUpDelayMs" "$d/cores/rp2040/cyw43_wrappers.cpp"
       - name: Build dev platform
         run: python3 ci/build_platform.py ${{ matrix.arduino-platform }} --build_timeout 48000
       - name: Key core downloads by installed core versions

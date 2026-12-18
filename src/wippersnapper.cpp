@@ -91,7 +91,7 @@ void wippersnapper::_init() {
   _servo_controller = new ServoController();
   _telemetry_controller = new TelemetryController();
   _components_controller = new ComponentsController();
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   _sleep_controller = new SleepController();
 #endif
 }
@@ -101,11 +101,11 @@ void wippersnapper::_init() {
 */
 wippersnapper::~wippersnapper() {
   // calling disconnect here is after the superclass dtor!!
-  delete this->_wdt;
   delete this->sensor_model;
   delete this->error_handler;
   delete this->digital_controller;
   delete this->_display_controller;
+  delete this->_wdt; // fed while the displays are deleted
   delete this->analog_controller;
   delete this->_ds18x20_controller;
   delete this->_expander_controller;
@@ -117,7 +117,7 @@ wippersnapper::~wippersnapper() {
   delete this->_servo_controller;
   delete this->_telemetry_controller;
   delete this->_components_controller;
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   delete this->_sleep_controller;
 #endif
 }
@@ -266,6 +266,8 @@ void wippersnapper::provision() {
   WS_DEBUG_PRINTLN("[ws:boot] ERROR: protobuf bundle version missing "
                    "(src/protos/VERSION not found at build time)");
 #endif
+  // A debug-port build that takes Serial1 can't run UART components
+  WsLogBootWarning();
   // Publish the global Ws pointer and create the controllers
   _init();
 
@@ -480,7 +482,7 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
     return Ws->_gps_controller->Router(stream);
   case ws_signal_BrokerToDevice_telemetry_tag:
     return Ws->_telemetry_controller->Router(stream);
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   case ws_signal_BrokerToDevice_sleep_tag:
     return Ws->_sleep_controller->Router(stream);
 #endif
@@ -761,7 +763,7 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
   fsm_net_t fsmNetwork;
   fsmNetwork = FSM_NET_CHECK_MQTT;
   int maxAttempts;
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   // Handle sleep mode network failures
   bool handle_sleep_mode_error =
       initial_connect && _sleep_controller->isSleepEnabled();
@@ -798,7 +800,7 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
       case WS_SSID_SCAN_SSID_FOUND:
         break;
       case WS_SSID_SCAN_NO_NETWORKS:
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
         if (handle_sleep_mode_error) {
           // Returns only after a light sleep wake, retry the connection
           _sleep_controller->HandleNetFSMFailure();
@@ -811,7 +813,7 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
                     WS_LED_STATUS_WIFI_CONNECTING);
         break;
       case WS_SSID_SCAN_SSID_NOT_FOUND:
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
         if (handle_sleep_mode_error) {
           // Returns only after a light sleep wake, retry the connection
           _sleep_controller->HandleNetFSMFailure();
@@ -824,7 +826,7 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
                     WS_LED_STATUS_WIFI_CONNECTING);
         break;
       case WS_SSID_SCAN_NO_IFACE:
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
         if (handle_sleep_mode_error) {
           // Returns only after a light sleep wake, retry the connection
           _sleep_controller->HandleNetFSMFailure();
@@ -837,7 +839,7 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
                     WS_LED_STATUS_WIFI_CONNECTING);
         break;
       default:
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
         if (handle_sleep_mode_error) {
           // Returns only after a light sleep wake, retry the connection
           _sleep_controller->HandleNetFSMFailure();
@@ -872,7 +874,7 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
       // Validate connection
       if (networkStatus() != WS_NET_CONNECTED) {
         WS_DEBUG_PRINTLN("ERROR: Unable to connect to WiFi!");
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
         if (handle_sleep_mode_error) {
           // Returns only after a light sleep wake, retry the connection
           _sleep_controller->HandleNetFSMFailure();
@@ -917,7 +919,7 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
         maxAttempts--;
       }
       if (fsmNetwork != FSM_NET_CHECK_MQTT) {
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
         if (handle_sleep_mode_error) {
           // Returns only after a light sleep wake, retry the connection
           _sleep_controller->HandleNetFSMFailure();
@@ -1273,7 +1275,7 @@ void PrintDeviceInfo() {
   WS_DEBUG_PRINT("ESP Reset Reason: ");
   WS_DEBUG_PRINTLNVAR(resetReasonName(r));
 #endif
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   // If reset was caused by sleep wakeup, print the wakeup reason
   if (Ws->_sleep_controller->DidWakeFromSleep()) {
     WS_DEBUG_PRINT("Sleep Wakeup Reason: ");
@@ -1299,6 +1301,8 @@ void wippersnapper::connect() {
   WS_DEBUG_PRINTLN("[ws:boot] ERROR: protobuf bundle version missing "
                    "(src/protos/VERSION not found at build time)");
 #endif
+  // A debug-port build that takes Serial1 can't run UART components
+  WsLogBootWarning();
   // Dump device info to the serial monitor
   PrintDeviceInfo();
 
@@ -1338,7 +1342,7 @@ void wippersnapper::connect() {
 #endif
     // Call the TL signal decoder to parse the incoming JSON data
     callDecodeB2D();
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
     // Arm sleep only now that components are added, an ext0 wakeup pin must
     // already be configured by the Digital or Analog controller
     if (!Ws->_sdCardV2->ApplySleepConfig())
@@ -1406,7 +1410,7 @@ void wippersnapper::connect() {
   // Connect to Network
   WS_DEBUG_PRINTLN("Running Network FSM...");
 // Connect to wireless network and Adafruit IO's MQTT broker
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   bool sleepMode = _sleep_controller && _sleep_controller->isSleepEnabled();
   NetworkFSM(sleepMode);
 #else
@@ -1506,7 +1510,7 @@ bool wippersnapper::checkin(uint32_t timeout_ms, bool wake) {
     @brief    Determines which loop() to call depending on the power mode.
 */
 void wippersnapper::run() {
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
   while (true) {
     // Sleep mode may be enabled during runtime
     while (!Ws->_sleep_controller->isSleepEnabled()) {
@@ -1574,7 +1578,7 @@ void wippersnapper::loop() {
   Ws->_display_controller->update(getRSSI(), Ws->_mqttV2->connected());
 }
 
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
 /*!
     @brief    loop() variant that uses a component-driven readiness tracking and
    a global timer for run duration and entrypoints for sleep management.
@@ -1654,6 +1658,10 @@ void wippersnapper::loopSleep() {
   // Controllers haven't completed and the deadline hasn't expired, so hold off
   // sleep and exec. loopSleep() again
   if (!all_controllers_complete && !has_deadline_expired) {
+    // StartSleep() shows pending EPD content. With no deadline it may never
+    // run, so don't wait for it.
+    if (Ws->_sleep_controller->getRunDurationMs() == 0)
+      Ws->_display_controller->flush();
     return;
   }
 
@@ -1740,4 +1748,4 @@ void wippersnapper::ResetAllControllerFlags() {
   Ws->_telemetry_controller->ResetFlags();
 }
 
-#endif // ARDUINO_ARCH_ESP32 || ARDUINO_ARCH_RP2350
+#endif // WS_SLEEP

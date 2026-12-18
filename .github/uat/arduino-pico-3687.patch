@@ -1,0 +1,89 @@
+diff --git a/cores/rp2040/cyw43_wrappers.cpp b/cores/rp2040/cyw43_wrappers.cpp
+index 2c2f137f2..37b432e7a 100644
+--- a/cores/rp2040/cyw43_wrappers.cpp
++++ b/cores/rp2040/cyw43_wrappers.cpp
+@@ -20,6 +20,7 @@
+ #if defined(PICO_CYW43_SUPPORTED)
+ 
+ #include <lwip/netif.h>
++#include <lwip/timeouts.h>
+ extern "C" {
+ #include <cyw43.h>
+ #include <cyw43_stats.h>
+@@ -79,11 +80,31 @@ extern "C" void __wrap_cyw43_cb_process_ethernet(void *cb_data, int itf, size_t
+     }
+ }
+ 
++// The CYW43 reports the station keyed right after the 4-way handshake, but frames sent in the
++// first few ms after that are mostly lost (measured on a home router: a DHCP DISCOVER sent 0-1 ms
++// after keyed was answered 3-5 times in 13, 5 ms after 11/13, 20 ms after 13/13). Bringing the
++// netif link up starts DHCP, so do it a little later. That also keeps lwIP from sending from
++// inside the CYW43 event handler, whose event data shares the driver's buffer with outgoing frames.
++static constexpr u32_t _staLinkUpDelayMs = 20;
++
++static void _staLinkUp(void *arg) {
++    // Skip it if the interface was ended or the join was lost in the meantime
++    struct netif *netif = __getCYW43NetifByItf(CYW43_ITF_STA);
++    if (netif && netif == arg && cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) == CYW43_LINK_JOIN) {
++        netif_set_link_up(netif);
++    }
++}
++
+ extern "C" void __wrap_cyw43_cb_tcpip_set_link_up(cyw43_t *self, int itf) {
+     (void) self;
+     struct netif *netif = __getCYW43NetifByItf(itf);
+     if (netif) {
+-        netif_set_link_up(netif);
++        if (itf == CYW43_ITF_STA) {
++            sys_untimeout(_staLinkUp, netif);
++            sys_timeout(_staLinkUpDelayMs, _staLinkUp, netif);
++        } else {
++            netif_set_link_up(netif);
++        }
+     }
+ }
+ 
+@@ -91,6 +112,7 @@ extern "C" void __wrap_cyw43_cb_tcpip_set_link_down(cyw43_t *self, int itf) {
+     (void) self;
+     struct netif *netif = __getCYW43NetifByItf(itf);
+     if (netif) {
++        sys_untimeout(_staLinkUp, netif);
+         netif_set_link_down(netif);
+     }
+     if (itf == 0) {
+diff --git a/libraries/lwIP_CYW43/src/utility/CYW43shim.cpp b/libraries/lwIP_CYW43/src/utility/CYW43shim.cpp
+index 82a19fa7e..65e8397c3 100644
+--- a/libraries/lwIP_CYW43/src/utility/CYW43shim.cpp
++++ b/libraries/lwIP_CYW43/src/utility/CYW43shim.cpp
+@@ -19,6 +19,7 @@
+ */
+ 
+ #include "CYW43shim.h"
++#include <lwip/netif.h>
+ extern "C" {
+ #include <cyw43.h>
+ #include <cyw43_stats.h>
+@@ -88,6 +89,12 @@ bool CYW43::begin(const uint8_t* address, netif* netif) {
+         cyw43_wifi_update_multicast_filter(&cyw43_state, mdnsV6, true);
+ #endif
+ 
++        // LwipIntfDev creates the netif with its link already up, so dhcp_start() would send the
++        // first DISCOVER before the join completes and it would be lost; DHCP would then only
++        // retry on lwIP's 2/4/8/16 s backoff. Hold the link down until the join really completes:
++        // cyw43_cb_tcpip_set_link_up() then brings it up and lwIP starts DHCP at that moment.
++        netif_set_link_down(netif);
++
+         cyw43_wifi_join(&cyw43_state, strlen(_ssid), (const uint8_t *)_ssid, strlen(_password), (const uint8_t *)_password, authmode, (_bssid[0] | _bssid[1] | _bssid[2] | _bssid[3] | _bssid[4] | _bssid[5]) ? _bssid : nullptr, CYW43_CHANNEL_NONE);
+         uint32_t start = millis();
+         while (millis() - start < (long unsigned int)_timeout) {
+@@ -97,6 +104,10 @@ bool CYW43::begin(const uint8_t* address, netif* netif) {
+                 cyw43_wifi_join(&cyw43_state, strlen(_ssid), (const uint8_t *)_ssid, strlen(_password), (const uint8_t *)_password, authmode, (_bssid[0] | _bssid[1] | _bssid[2] | _bssid[3] | _bssid[4] | _bssid[5]) ? _bssid : nullptr, CYW43_CHANNEL_NONE);
+             } else if (cyw43_state.wifi_join_state == 1) {
+                 // Link state can == 1 even if the negotiation is ongoing.  Check the internal negotiaion state.  When it hits 1 we are actually connected
++                // NOTE: cyw43_wifi_join() also sets wifi_join_state to 1 (ACTIVE) when it *starts* a join; the
++                // AUTH/LINK/KEYED bits then accumulate and collapse back to 1 when it completes.  So this normally
++                // returns while the join is still in progress.  The station link (and DHCP) only comes up once the
++                // join really completes, through cyw43_cb_tcpip_set_link_up().
+                 return true;
+             } else {
+                 delay(50);

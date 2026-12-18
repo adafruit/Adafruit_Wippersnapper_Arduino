@@ -16,7 +16,7 @@
 #define WS_SLEEP_CONTROLLER_H
 
 #include "wippersnapper.h"
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+#ifdef WS_SLEEP
 #include "hardware.h"
 #include "model.h"
 
@@ -60,6 +60,7 @@ public:
   const char *GetLogFilename();
 
 private:
+  void noteWakePin();
   // Sleep configuration
   bool ConfigureSleep(const ws_sleep_SleepConfig *msg);
   bool ConfigureLightSleep(const ws_sleep_SleepConfig *msg);
@@ -77,5 +78,5 @@ private:
 };
 extern wippersnapper *Ws; ///< Wippersnapper V2 instance
 
-#endif // ARDUINO_ARCH_ESP32 || ARDUINO_ARCH_RP2350
+#endif // WS_SLEEP
 #endif // WS_SLEEP_CONTROLLER_H
