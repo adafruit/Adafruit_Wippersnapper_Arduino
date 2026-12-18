@@ -42,6 +42,7 @@ public:
   // Getters
   uint8_t GetPinNum() const;
   bool GetPinValue() const;
+  bool GetLogicalValue(bool level) const;
   ws_digital_Direction GetDirection() const;
   ws_digital_Direction getPullDirection() const;
   ws_digital_SampleMode GetSampleMode() const;
@@ -52,7 +53,7 @@ public:
 
   // Sleep cycle support
   bool DidReadSend() const;
-  void MarkSent();
+  void MarkSent(bool value);
   void ResetSendFlag();
 
 private:

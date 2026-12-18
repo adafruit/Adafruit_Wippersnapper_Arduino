@@ -185,12 +185,21 @@ bool DigitalHardware::ReadValue() {
     raw = digitalRead(_pin_num);
   }
 
-  // Report the logical value: is_inverted (active-low) pins read as the
-  // opposite of their electrical level.
-  _value = raw;
-  if (_is_inverted)
-    _value = !raw;
+  _value = GetLogicalValue(raw);
   return _value;
+}
+
+/*!
+    @brief  Converts an electrical level to the logical value IO speaks in:
+            is_inverted (active-low) pins read as the opposite of their
+            electrical level.
+    @param  level  The pin's electrical level, True for HIGH.
+    @return The logical value.
+*/
+bool DigitalHardware::GetLogicalValue(bool level) const {
+  if (_is_inverted)
+    return !level;
+  return level;
 }
 
 /*!
@@ -298,9 +307,16 @@ ExpanderHardware *DigitalHardware::GetExpanderDriver() const {
 bool DigitalHardware::DidReadSend() const { return _did_read_send; }
 
 /*!
-    @brief  Marks that the current pin value has been sent to IO.
+    @brief  Marks that a pin value has been sent to IO. CheckEvent() compares
+            against it from now on, so an event pin doesn't report a value IO
+            already has, or miss a change since a sleep cycle's forced read.
+    @param  value  The logical value that was sent.
 */
-void DigitalHardware::MarkSent() { _did_read_send = true; }
+void DigitalHardware::MarkSent(bool value) {
+  _did_read_send = true;
+  _prv_value = value;
+  _first_read = false;
+}
 
 /*!
     @brief  Resets the pin's did_read_send flag to false.

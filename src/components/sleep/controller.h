@@ -60,6 +60,7 @@ public:
   const char *GetLogFilename();
 
 private:
+  void noteWakePin();
   // Sleep configuration
   bool ConfigureSleep(const ws_sleep_SleepConfig *msg);
   bool ConfigureLightSleep(const ws_sleep_SleepConfig *msg);
