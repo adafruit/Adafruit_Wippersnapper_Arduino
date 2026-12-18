@@ -399,8 +399,8 @@ void DisplayController::PublishDisplayComponentError(
 
 /*!
     @brief  Removes an existing display, identified by its interface
-            descriptor. Adding a display on an occupied interface replaces
-            the old one instead of creating a conflict.
+            descriptor. Only for Remove requests: an Add on an occupied
+            interface replaces the old display itself.
     @param  desc  The interface descriptor of the display.
     @return True if a display was removed, False if none matched.
 */
@@ -408,7 +408,8 @@ bool DisplayController::removeExistingDisplay(
     const ws_display_Descriptor *desc) {
   int8_t existingIdx = findDisplayIndexByDescriptor(desc);
   if (existingIdx >= 0) {
-    WS_DEBUG_PRINTLN("[display] Replacing existing display");
+    WS_DEBUG_PRINT("[display] Removed display: ");
+    WS_DEBUG_PRINTLNVAR(_displays[existingIdx]->getName());
     delete _displays[existingIdx];
     // Shift remaining displays down
     for (int i = existingIdx; i < _num_displays - 1; i++) {
