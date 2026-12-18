@@ -429,25 +429,15 @@ bool handleCheckinResponse(pb_istream_t *stream) {
 // Decoders //
 
 /*!
-    @brief    Decodes a BrokerToDevice message and executes the asscoiated
-   callback.
+    @brief    Passes a BrokerToDevice message to the component it is for.
     @param    stream
               Incoming data stream from buffer.
     @param    field
               Protobuf message's tag type.
-    @param    arg
-              Optional arguments from decoder calling function.
     @returns  True if decoded and executed successfully, False otherwise.
 */
-bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
-                         void **arg) {
-  (void)arg;
-
-  if (stream == nullptr || field == nullptr) {
-    WS_DEBUG_PRINTLN("ERROR: Null stream or field in routeBrokerToDevice");
-    return false;
-  }
-
+static bool dispatchBrokerToDevice(pb_istream_t *stream,
+                                   const pb_field_t *field) {
   // Pass to class' router based on tag type
   switch (field->tag) {
   case ws_signal_BrokerToDevice_error_tag:
@@ -488,6 +478,38 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
     WS_DEBUG_PRINTLN("WARNING: Unhandled BrokerToDevice message tag!");
     return false;
   }
+}
+
+/*!
+    @brief    nanopb callback for a BrokerToDevice payload. A request its
+              component turned down (e.g. a Write to an unknown display) was
+              still decoded fine, so only a stream error is reported to nanopb
+              as a failure. A rejection goes back through arg instead.
+    @param    stream
+              Incoming data stream from buffer.
+    @param    field
+              Protobuf message's tag type.
+    @param    arg
+              Points to an optional pb_size_t, set to the payload's tag if its
+              component rejected it.
+    @returns  False if the payload could not be decoded, True otherwise.
+*/
+bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
+                         void **arg) {
+  if (stream == nullptr || field == nullptr) {
+    WS_DEBUG_PRINTLN("ERROR: Null stream or field in routeBrokerToDevice");
+    return false;
+  }
+
+  if (dispatchBrokerToDevice(stream, field))
+    return true;
+  // nanopb sets errmsg for every decoding error
+  if (stream->errmsg != nullptr)
+    return false;
+  if (arg != nullptr && *arg != nullptr)
+    *(pb_size_t *)*arg = field->tag;
+  // Skip what the component didn't read, or nanopb would decode it again
+  return pb_read(stream, nullptr, stream->bytes_left);
 }
 
 /*!
@@ -533,7 +555,9 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   ws_signal_BrokerToDevice msg_signal = ws_signal_BrokerToDevice_init_default;
 
   // Configure the payload callback
+  pb_size_t rejected_tag = 0;
   msg_signal.cb_payload.funcs.decode = routeBrokerToDevice;
+  msg_signal.cb_payload.arg = &rejected_tag;
 
   // Decode message
   pb_istream_t istream = pb_istream_from_buffer((uint8_t *)data, len);
@@ -542,6 +566,12 @@ void cbBrokerToDevice(char *data, uint16_t len) {
     WS_DEBUG_PRINTVAR((uint32_t)len);
     WS_DEBUG_PRINT("): ");
     WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&istream));
+    return;
+  }
+  if (rejected_tag != 0) {
+    WS_DEBUG_PRINT("[mqtt] B2D decode ok, request failed (tag=");
+    WS_DEBUG_PRINTVAR(rejected_tag);
+    WS_DEBUG_PRINTLN(")");
     return;
   }
   WS_DEBUG_PRINTLN("[mqtt] B2D decode ok");
@@ -555,13 +585,20 @@ void callDecodeB2D() {
   for (size_t i = 0; i < Ws->_sharedConfigBuffers.size(); i++) {
     ws_signal_BrokerToDevice msg_signal = ws_signal_BrokerToDevice_init_default;
     // Configure the payload callback
+    pb_size_t rejected_tag = 0;
     msg_signal.cb_payload.funcs.decode = routeBrokerToDevice;
+    msg_signal.cb_payload.arg = &rejected_tag;
     const std::vector<uint8_t> &buffer = Ws->_sharedConfigBuffers[i];
     pb_istream_t istream = pb_istream_from_buffer(buffer.data(), buffer.size());
     // Decode the message
     if (!pb_decode(&istream, ws_signal_BrokerToDevice_fields, &msg_signal)) {
       WS_DEBUG_PRINTLN("ERROR: Unable to decode BrokerToDevice message!");
       continue; // Skip this message and move on!
+    }
+    if (rejected_tag != 0) {
+      WS_DEBUG_PRINT("ERROR: BrokerToDevice request failed (tag=");
+      WS_DEBUG_PRINTVAR(rejected_tag);
+      WS_DEBUG_PRINTLN(")");
     }
   }
 }
