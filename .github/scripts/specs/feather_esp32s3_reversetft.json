@@ -1,0 +1,37 @@
+{
+  "_comment": "Feather ESP32-S3 Reverse TFT on-board ST7789 (SPI): check-in + display Add + two Writes. No capture step: add one with the bench camera's exposure and roi for a visual proof.",
+  "device": "mcu-feather-esp32s3-revtft",
+  "window_minutes": 12,
+  "sequence": [
+    {
+      "step": "display_add",
+      "name": "tft0",
+      "display_class": "tft",
+      "driver": "ST7789",
+      "spi": {
+        "pin_sck": "D36",
+        "pin_mosi": "D35",
+        "pin_cs": "D42",
+        "pin_dc": "D40",
+        "pin_rst": "D41"
+      },
+      "width": 240,
+      "height": 135,
+      "rotation": 1,
+      "text_size": 2,
+      "settle_s": 5
+    },
+    {
+      "step": "display_write",
+      "name": "tft0",
+      "message": "Reverse TFT S3\nWipperSnapper v2\n{timestamp}",
+      "settle_s": 5
+    },
+    {
+      "step": "display_write",
+      "name": "tft0",
+      "message": "Second write\n{timestamp}",
+      "settle_s": 5
+    }
+  ]
+}
