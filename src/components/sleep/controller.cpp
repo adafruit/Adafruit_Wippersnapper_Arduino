@@ -34,6 +34,9 @@ SleepController::SleepController() {
 #else
   _has_ext_pwr_components = false;
 #endif
+
+  // A deep sleep wake is a boot, so this is the first chance to note it
+  noteWakePin();
 }
 
 /*!
@@ -44,6 +47,18 @@ SleepController::~SleepController() {
     delete _sleep_hardware;
   if (_sleep_model)
     delete _sleep_model;
+}
+
+/*!
+    @brief  If a pin woke the device, hands it and the level that did to the
+            digital controller, to publish once online. Call right after
+            waking, before the checkin can change the sleep config.
+*/
+void SleepController::noteWakePin() {
+  uint8_t pin = 0;
+  bool level = false;
+  if (_sleep_hardware->GetWakePin(&pin, &level))
+    Ws->digital_controller->SetWakeLevel(pin, level);
 }
 
 /*!
@@ -116,6 +131,12 @@ bool SleepController::handleSleepConfig(ws_sleep_SleepConfig *msg,
   } else {
     WS_DEBUG_PRINTLN("[sleep] WARNING: Unsupported sleep mode");
   }
+  // A failed config can leave no wakeup source armed, and a light or deep
+  // sleep with none never wakes: stay awake instead
+  if (!res) {
+    WS_DEBUG_PRINTLN("[sleep] Sleep config failed, staying awake.");
+    _sleep_enabled = false;
+  }
 
   WS_DEBUG_PRINTLN("[sleep] Sleep configuration complete.");
   WS_DEBUG_PRINT("Sleep Enabled: ");
@@ -139,6 +160,7 @@ void SleepController::WakeFromLightSleep() {
   if (!DidWakeFromSleep() || (GetPrvSleepMode() != ws_sleep_SleepMode_S_LIGHT))
     return;
   WS_DEBUG_PRINTLN("[sleep] Woke up from light sleep!");
+  noteWakePin();
 
 #if defined(ARDUINO_ARCH_ESP32) && !(defined(CONFIG_IDF_TARGET_ESP32C3) ||     \
                                      defined(CONFIG_IDF_TARGET_ESP32C5) ||     \
@@ -272,6 +294,10 @@ bool SleepController::ConfigureSleep(const ws_sleep_SleepConfig *msg) {
   // source left armed by a previous sleep cycle so only this config applies.
   // ESP_ERR_INVALID_STATE (nothing armed yet) is expected and ignored.
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  // Forget the ext0 pin a previous config stored too, RegisterExt0Wakeup()
+  // stores it again if this config arms one. Left behind under a timer
+  // config, HandleNetFSMFailure() re-armed that pin instead of the timer.
+  _sleep_hardware->ClearEspSleepExt0();
 #endif
   if (msg->has_timer) {
 // Configure timer-based wakeup source
@@ -474,10 +500,6 @@ void SleepController::StartSleep() {
   // before external components lose power.
   Ws->_display_controller->flush();
 
-  // DEBUG: D13 OFF before sleep
-  pinMode(13, OUTPUT);
-  digitalWrite(13, LOW);
-
   // Set current time before entering sleep
   _sleep_hardware->SetSleepEnterTime();
 
@@ -625,7 +647,11 @@ void SleepController::HandleNetFSMFailure() {
     if (!_sleep_hardware->RegisterExt0Wakeup(
             ext0_pin, _sleep_hardware->GetEspSleepExt0Level(),
             _sleep_hardware->GetEspSleepExt0PullDirection())) {
-      WS_DEBUG_PRINTLN("[sleep] ERROR: Failed to re-arm ext0 wakeup");
+      // After a deep sleep nothing is armed, so sleeping now would never wake.
+      // The stored config is bad: reboot, which retries the connection, and
+      // let the checkin replace it
+      Ws->haltErrorV2(
+          "[sleep] ERROR: Failed to re-arm ext0 wakeup, rebooting soon...");
     }
 #endif
   } else {
@@ -641,7 +667,15 @@ void SleepController::HandleNetFSMFailure() {
     }
     // Configure sleep mode (sleep_enabled=true to re-enter sleep after FSM
     // failure)
-    handleSleepConfig(&msg_sleep_cfg, true);
+    if (!handleSleepConfig(&msg_sleep_cfg, true)) {
+      Ws->haltErrorV2(
+          "[sleep] ERROR: Failed to re-arm timer wakeup, rebooting soon...");
+    }
+  }
+  // The wake enable pin overrides sleep: stay awake, the caller retries
+  if (!_sleep_enabled) {
+    WS_DEBUG_PRINTLN("[sleep] Sleep disabled, retrying the connection awake");
+    return;
   }
   // Enter sleep mode
   StartSleep();

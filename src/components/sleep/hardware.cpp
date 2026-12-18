@@ -78,6 +78,38 @@ void SleepHardware::GetSleepWakeupCause() {
 #endif
 }
 
+/*!
+    @brief  Gets the pin that woke the device, if a pin did, and the level
+            that triggered the wakeup. Call right after waking, the next
+            sleep config may arm another pin.
+    @param  pin
+            Out: the pin number.
+    @param  level
+            Out: the electrical level that woke the device, True for HIGH.
+    @return True if a pin woke the device, False for any other wakeup cause.
+*/
+bool SleepHardware::GetWakePin(uint8_t *pin, bool *level) {
+#ifdef ARDUINO_ARCH_ESP32
+  // ESP32-C3/C5/C6 wake on GPIO, the others on ext0, RegisterExt0Wakeup()
+  // arms either. It stored the pin and level in RTC memory, which also
+  // survives deep sleep.
+  if (_wakeup_cause != ESP_SLEEP_WAKEUP_EXT0 &&
+      _wakeup_cause != ESP_SLEEP_WAKEUP_GPIO)
+    return false;
+  int32_t pin_num = WsPinNameToNum(ext0_config_rtc.pin);
+  if (pin_num == WS_PIN_INVALID)
+    return false;
+  *pin = (uint8_t)pin_num;
+  *level = ext0_config_rtc.level;
+  return true;
+#else
+  // The RP2350's wakeup cause isn't tracked
+  (void)pin;
+  (void)level;
+  return false;
+#endif
+}
+
 #ifdef ARDUINO_ARCH_ESP32
 /*!
     @brief  Returns the esp_sleep_source_t wakeup cause.
@@ -279,6 +311,12 @@ bool SleepHardware::RegisterExt0Wakeup(const char *pin_name, bool pin_level,
   }
   gpio_num_t pin = (gpio_num_t)pin_num;
 
+  // KNOWN LIMITATION (adafruit/Adafruit_Wippersnapper_Arduino#1240): ext0
+  // and GPIO wakeups are level triggered, so a pin already at its wake level
+  // when the device sleeps (e.g. a door left open) wakes it at once. In deep
+  // sleep each wake is a reboot, so it loops through WiFi and a checkin every
+  // few seconds until the pin changes. Not handled yet, see the issue.
+
 #if defined(CONFIG_IDF_TARGET_ESP32C3) ||                                      \
     defined(CONFIG_IDF_TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6)
   // Configure pull resistor to match the owning component's configuration
@@ -377,6 +415,15 @@ const char *SleepHardware::GetEspSleepExt0PinName() {
 }
 
 /*!
+    @brief  Forgets the stored ext0 wakeup config, so GetEspSleepExt0PinName()
+            returns nullptr until RegisterExt0Wakeup() arms a pin again.
+*/
+void SleepHardware::ClearEspSleepExt0() {
+  memset(&ext0_config_rtc, 0, sizeof(ext0_config_rtc));
+  ext0_pull_direction_rtc = ws_digital_Direction_D_INPUT;
+}
+
+/*!
     @brief  Retrieves the wakeup level from the last ext0 wakeup config that was
             successfully armed, stored in RTC memory.
     @return The stored ext0 wakeup level (True for HIGH, False for LOW).
@@ -401,7 +448,11 @@ ws_digital_Direction SleepHardware::GetEspSleepExt0PullDirection() {
 void SleepHardware::ReenableExternalComponents() {
 #if defined(NEOPIXEL_POWER)
   pinMode(NEOPIXEL_POWER, OUTPUT);
+#ifndef ARDUINO_MAGTAG29_ESP32S2
   digitalWrite(NEOPIXEL_POWER, HIGH);
+#else
+  digitalWrite(NEOPIXEL_POWER, LOW);
+#endif
 #endif
 
 #if defined(TFT_POWER)
@@ -424,8 +475,12 @@ void SleepHardware::ReenableExternalComponents() {
 #endif
 #endif
 
-  // Re-create the status pixel released by DisableExternalComponents()
-  initStatusLED();
+  // Re-create the status pixel only if DisableExternalComponents() released
+  // it, otherwise a component owns its pin
+  if (_released_status_pixel) {
+    initStatusLED();
+    _released_status_pixel = false;
+  }
 }
 
 /*!
@@ -438,7 +493,12 @@ void SleepHardware::DisableExternalComponents() {
   digitalWrite(TFT_POWER, LOW);
 #endif
 
-  ReleaseStatusPixel();
+  // Release the status pixel, unless a component already owns its pin
+  if (Ws->lockStatusNeoPixelV2 || Ws->lockStatusDotStarV2 ||
+      Ws->lockStatusLEDV2) {
+    ReleaseStatusPixel();
+    _released_status_pixel = true;
+  }
 
 #if defined(NEOPIXEL_POWER)
   pinMode(NEOPIXEL_POWER, OUTPUT);

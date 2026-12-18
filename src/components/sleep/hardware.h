@@ -45,6 +45,7 @@ public:
                           ws_digital_Direction pull_direction);
   esp_sleep_source_t GetEspSleepSource();
   const char *GetEspSleepExt0PinName();
+  void ClearEspSleepExt0();
   bool GetEspSleepExt0Level();
   ws_digital_Direction GetEspSleepExt0PullDirection();
 #endif
@@ -56,6 +57,7 @@ public:
   uint32_t GetTimerDuration();
   void SetSleepEnterTime();
   void GetSleepWakeupCause();
+  bool GetWakePin(uint8_t *pin, bool *level);
   // Storage API for RTC timestamps
   uint32_t GetPrvSoftRtcCounter();
   void StoreSoftRtcCounter(uint32_t counter);
@@ -66,6 +68,8 @@ public:
 
 private:
   int _sleep_time; ///< Time spent sleeping, in seconds
+  bool _released_status_pixel =
+      false; ///< True if DisableExternalComponents() released the status pixel
 #ifdef ARDUINO_ARCH_ESP32
   esp_sleep_source_t
       _wakeup_cause; ///< Sleep wakeup cause, obtained during class construction

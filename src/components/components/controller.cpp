@@ -421,16 +421,12 @@ bool ComponentsController::cbPixelsAdds(pb_istream_t *stream,
   ws_pixels_Remove remove_msg = ws_pixels_Remove_init_zero;
   strncpy(remove_msg.pin_data, add_msg.pin_data,
           sizeof(remove_msg.pin_data) - 1);
-  // Pixels Add does not replace an existing strand, remove it first
+  // Pixels Add replaces an existing strand itself
   AddAction action =
       controller->decideAddAction(&raw, ws_signal_BrokerToDevice_pixels_tag,
                                   ws_pixels_Remove_fields, &remove_msg);
   if (action == ADD_ACTION_SKIP)
     return true;
-  if (action == ADD_ACTION_REPLACE &&
-      !Ws->_pixels_controller->Handle_Pixels_Remove(&remove_msg))
-    WS_DEBUG_PRINTLN(
-        "[components] ERROR: Failed to remove component to replace");
   if (!controller->recordAdd(
           ws_signal_BrokerToDevice_pixels_tag,
           Ws->_pixels_controller->Handle_Pixels_Add(&add_msg)))

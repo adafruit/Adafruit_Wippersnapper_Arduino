@@ -48,7 +48,6 @@ typedef enum ws_led_status_t {
 #define WS_COLOR_RGB32_PINK 0xFF00FF   ///< Pink (as a uint32)
 #define WS_COLOR_RGB32_BLUE 0x0000FF   ///< Blue (as a uint32)
 #define WS_COLOR_RGB32_AMBER 0xFFBF00  ///< Amber (as a uint32)
-#define WS_COLOR_RGB32_TEAL 0x008080   ///< Teal (as a uint32)
 
 // colors for each status state
 #define LED_NET_CONNECT WS_COLOR_RGB32_PINK ///< Network connection state
@@ -59,6 +58,10 @@ typedef enum ws_led_status_t {
 #define LED_ERROR WS_COLOR_RGB32_RED       ///< Error state
 
 #define STATUS_PIXEL_BRIGHTNESS_DEFAULT 0.5 ///< Default status pixel brightness
+#ifndef STATUS_DOTSTAR_DEFAULT_COLOR_ORDER
+#define STATUS_DOTSTAR_DEFAULT_COLOR_ORDER                                     \
+  DOTSTAR_RGB ///< Default DotStar color order
+#endif
 
 // Status LED
 void initStatusLED();
@@ -73,5 +76,6 @@ void statusLEDBlink(ws_led_status_t statusState = WS_LED_STATUS_ERROR_RUNTIME,
                     int blink_num = 3);
 void statusLEDFade(uint32_t color, int numFades);
 void statusLEDSolid(ws_led_status_t statusState);
+void statusLEDFlashConnected(int durationMs = 100);
 
 #endif // WIPPERSNAPPER_STATUSLED_H

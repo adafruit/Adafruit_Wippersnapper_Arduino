@@ -1347,9 +1347,7 @@ void wippersnapper::connect() {
     WS_DEBUG_PRINTLN("[Offline] Hardware configured, skipping network setup "
                      "and running app...");
     // Blink status LED to green to indicate successful configuration
-    setStatusLEDColor(0x00A300, Ws->status_pixel_brightnessV2 * 255.0);
-    delay(500);
-    setStatusLEDColor(0x000000, Ws->status_pixel_brightnessV2 * 255.0);
+    statusLEDFlashConnected(500);
     return;
   } else {
     // If SD init failed during provisioning and we're not offline,
@@ -1419,11 +1417,8 @@ void wippersnapper::connect() {
 
   checkin();
 
-  // Set the status LED to green to indicate successful configuration
-  setStatusLEDColor(0x00A300, Ws->status_pixel_brightnessV2);
-  delay(100);
-  // Set the status LED to off during app runtime
-  setStatusLEDColor(0x000000, Ws->status_pixel_brightnessV2);
+  // Flash green to indicate successful configuration, then off for runtime
+  statusLEDFlashConnected();
 
   WS_DEBUG_PRINTLN("Running app loop...");
 }
@@ -1722,10 +1717,8 @@ void wippersnapper::loopSleep() {
     // Sync with IO before sleeping again, an unchanged response is skipped
     WS_DEBUG_PRINTLN("[app] Checking in after light sleep wake...");
     if (checkin(WS_TIMEOUT_WAKE_CHECKIN, true)) {
-      // Teal, not green: green means a full boot checkin completed
-      setStatusLEDColor(WS_COLOR_RGB32_TEAL, Ws->status_pixel_brightnessV2);
-      delay(100);
-      setStatusLEDColor(WS_COLOR_RGB32_BLACK, Ws->status_pixel_brightnessV2);
+      // Green: connected to WiFi and IO, running the loop
+      statusLEDFlashConnected();
       break;
     }
     // Save battery: sleep again with the existing config, retry on next wake

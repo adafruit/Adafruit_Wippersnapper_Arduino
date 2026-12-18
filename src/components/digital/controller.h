@@ -40,6 +40,7 @@ public:
   void update(bool force = false);
   bool UpdateComplete();
   void ResetFlags();
+  void SetWakeLevel(uint8_t pin_num, bool level);
   void SetMaxDigitalPins(uint8_t max_digital_pins);
   bool QueryPinState(uint8_t pin_num, ws_digital_Direction *direction,
                      bool *value);
@@ -47,12 +48,17 @@ public:
                            ws_digital_Direction *pull_direction);
 
 private:
-  bool EncodePublishPinEvent(DigitalHardware *pin);
+  bool EncodePublishPinEvent(DigitalHardware *pin, bool pin_value);
+  bool IsWakePin(DigitalHardware *pin);
   bool RemovePin(uint8_t pin_num, ExpanderHardware *expander);
   DigitalHardware *GetPin(uint8_t pin_num, ExpanderHardware *expander);
   std::vector<DigitalHardware *> _pins_input;
   std::vector<DigitalHardware *> _pins_output;
   DigitalModel *_digital_model;
+  bool _has_wake_level = false; ///< True until the level that woke the device
+                                ///< is published, see SetWakeLevel()
+  uint8_t _wake_pin = 0;        ///< Pin that woke the device
+  bool _wake_level = false;     ///< Electrical level that woke the device
 };
 extern wippersnapper *Ws; ///< Wippersnapper V2 instance
 #endif                    // WS_DIGITAL_CONTROLLER_H
