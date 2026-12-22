@@ -101,11 +101,11 @@ void wippersnapper::_init() {
 */
 wippersnapper::~wippersnapper() {
   // calling disconnect here is after the superclass dtor!!
-  delete this->_wdt;
   delete this->sensor_model;
   delete this->error_handler;
   delete this->digital_controller;
   delete this->_display_controller;
+  delete this->_wdt; // fed while the displays are deleted
   delete this->analog_controller;
   delete this->_ds18x20_controller;
   delete this->_expander_controller;
@@ -1691,6 +1691,10 @@ void wippersnapper::loopSleep() {
   // Controllers haven't completed and the deadline hasn't expired, so hold off
   // sleep and exec. loopSleep() again
   if (!all_controllers_complete && !has_deadline_expired) {
+    // StartSleep() shows pending EPD content. With no deadline it may never
+    // run, so don't wait for it.
+    if (Ws->_sleep_controller->getRunDurationMs() == 0)
+      Ws->_display_controller->flush();
     return;
   }
 
