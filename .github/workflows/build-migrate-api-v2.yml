@@ -1560,6 +1560,16 @@ jobs:
           - arduino-platform: "picow_rp2350_tinyusb_debug"
             core: rp2040
             extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
+          # Pico W / Pico 2 W debug builds with the core's debug port on Serial1
+          # (UART0, GP0 TX / GP1 RX, 115200) at debug level Core. The
+          # WipperSnapper log goes there as well as to USB, so it survives USB
+          # dropping around a sleep. UART components are refused in these builds.
+          - arduino-platform: "picow_rp2040_tinyusb_serial1_debug"
+            core: rp2040
+            extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
+          - arduino-platform: "picow_rp2350_tinyusb_serial1_debug"
+            core: rp2040
+            extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
           - arduino-platform: "pico_rp2040_tinyusb_debug"
             core: rp2040
             extra-libs: "pstolarz/OneWireNg pstolarz/Arduino-Temperature-Control-Library adafruit/Adafruit_SPIFlash adafruit/Adafruit_TinyUSB_Arduino"
@@ -1620,6 +1630,20 @@ jobs:
           path: ci
       - name: Install CI-Arduino
         run: bash ci/actions_install.sh
+      # ci-arduino has no *_serial1_debug platforms. Add them to this run's copy of
+      # its platform list: the matching *_debug FQBN with the core's debug port on
+      # Serial1 and debug level Core.
+      - name: Register the Serial1 debug variants
+        if: contains(matrix.arduino-platform, '_serial1_debug')
+        run: |
+          cat >> ci/all_platforms.py <<'EOF'
+
+          # Pico W / Pico 2 W debug builds with the log on Serial1
+          for _base in ("picow_rp2040_tinyusb_debug", "picow_rp2350_tinyusb_debug"):
+              _fqbn = ALL_PLATFORMS[_base][0].replace("dbgport=Disabled", "dbgport=Serial1").replace("dbglvl=None", "dbglvl=Core")
+              ALL_PLATFORMS[_base.replace("_debug", "_serial1_debug")] = [_fqbn] + list(ALL_PLATFORMS[_base][1:])
+          EOF
+          cd ci && python3 -c "from all_platforms import ALL_PLATFORMS as A; f = A['${{ matrix.arduino-platform }}'][0]; print(f); assert 'dbgport=Serial1' in f and 'dbglvl=Core' in f"
       - name: Restore cached core downloads
         id: cache-core
         uses: actions/cache/restore@v6

@@ -20,8 +20,16 @@
 // Debug Flags
 // #DEBUG_PROFILE 1 ///< Enable debug output for function profiling
 // Debug Flags
-#define WS_DEBUG          /**< Define to enable debugging to serial terminal */
+#define WS_DEBUG /**< Define to enable debugging to serial terminal */
+#ifndef WS_PRINTER
+#if defined(ARDUINO_ARCH_RP2040) && defined(DEBUG_RP2040_PORT)
+// A build with a core debug port (FQBN dbgport, e.g. Serial1 on GP0/GP1)
+// writes the log there too, see helpers/ws_log_mirror.h
+#define WS_PRINTER WsLog /**< Where debug messages will be printed */
+#else
 #define WS_PRINTER Serial /**< Where debug messages will be printed */
+#endif
+#endif
 // Set WS_DEBUG_PROTO to 1 (e.g. -DWS_DEBUG_PROTO=1, requires WS_DEBUG) to
 // hex-dump the raw protobuf payload of every incoming BrokerToDevice message
 // and every outgoing DeviceToBroker message to the serial port.
@@ -141,6 +149,7 @@
 #include "components/statusLED/Wippersnapper_StatusLED.h"
 #include "helpers/ws_helper_pins.h"
 #include "helpers/ws_helper_status.h"
+#include "helpers/ws_log_mirror.h"
 #include "helpers/ws_wdt.h"
 #include "ws_boards.h"
 #ifdef ARDUINO_ARCH_ESP32

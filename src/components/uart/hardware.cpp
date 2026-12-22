@@ -225,6 +225,16 @@ bool UARTHardware::ConfigureSerial() {
 #if defined(ARDUINO_ARCH_RP2040) || defined(ADAFRUIT_METRO_M4_EXPRESS) ||      \
     defined(ADAFRUIT_METRO_M4_AIRLIFT_LITE) || defined(ADAFRUIT_PYPORTAL) ||   \
     defined(ADAFRUIT_PYPORTAL_M4_TITANO) || defined(ARDUINO_ARCH_SAMD)
+#if defined(ARDUINO_ARCH_RP2040) && defined(DEBUG_RP2040_PORT)
+    // In a build with dbgport=Serial1, Serial1 carries the debug log, and
+    // end()/begin() here would cut it off
+    if ((const void *)&DEBUG_RP2040_PORT == (const void *)&Serial1) {
+      WS_DEBUG_PRINTLN("[uart] ERROR: Serial1 carries the debug log in this "
+                       "build (dbgport=Serial1), so it can't be used for a "
+                       "UART component");
+      return false;
+    }
+#endif
     _hwSerial = &Serial1;
 #else
     // Create a new HardwareSerial instance (use UART1 by default)
