@@ -18,6 +18,8 @@
 #include "../filesystem_adapter.h"
 #include <LittleFS.h>
 
+struct ProvisioningResult;
+
 /*!
     @brief  Class that handles WipperSnapper's LittleFS filesystem.
 */
@@ -25,6 +27,7 @@ class WipperSnapper_LittleFS : public filesystemAdapter {
 public:
   WipperSnapper_LittleFS();
   ~WipperSnapper_LittleFS();
+  void handleProvisioningResult(const ProvisioningResult &result);
   JsonReadResult readJson(const char *path, JsonDocument &doc) override;
 };
 #endif // WIPPERSNAPPER_LITTLEFS_H

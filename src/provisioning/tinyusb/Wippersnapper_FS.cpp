@@ -416,7 +416,7 @@ void Wippersnapper_FS::secretsComplete() {
                 lines and warnings.
 */
 void Wippersnapper_FS::writeToBootOut(PGM_P str, bool halt) {
-  if (halt) provisioningHalt(*this, str);
+  if (halt) fsHalt(str);
   File32 bootFile = wipperFatFs_v2.open("/wipper_boot_out.txt", FILE_WRITE);
   if (bootFile) {
     bootFile.print(str);
@@ -431,9 +431,27 @@ void Wippersnapper_FS::writeToBootOut(PGM_P str, bool halt) {
     @param    msg
                 Error message to print to serial console.
 */
-void Wippersnapper_FS::fsHalt(String msg) { provisioningHalt(*this, msg); }
+void Wippersnapper_FS::fsHalt(String msg) {
+  fsHalt(msg, WS_LED_STATUS_ERROR_RUNTIME);
+}
 void Wippersnapper_FS::fsHalt(String msg, ws_led_status_t status) {
-  provisioningHalt(*this, msg, status);
+  prepareForHalt();
+  appendDiagnostic(provisioningDiagnostic("ERROR: ", msg).c_str());
+  provisioningHalt(msg, status);
+}
+void Wippersnapper_FS::handleProvisioningResult(
+    const ProvisioningResult &result) {
+  reportWarning(result.alternativeNetworksWarning);
+  reportWarning(result.countryWarning);
+  if (!result.ok())
+    fsHalt(result.error);
+  secretsComplete();
+}
+void Wippersnapper_FS::reportWarning(const String &message) {
+  if (!message.length())
+    return;
+  appendDiagnostic(provisioningDiagnostic("WARNING: ", message).c_str());
+  provisioningWarning(message);
 }
 void Wippersnapper_FS::prepareForHalt() {
   TinyUSBDevice.attach();

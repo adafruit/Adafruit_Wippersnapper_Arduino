@@ -308,7 +308,12 @@ void wippersnapper::provision() {
     }
 
 #if defined(USE_TINYUSB) || defined(USE_LITTLEFS)
-    provisioning.parseSecrets();
+    ProvisioningResult result = provisioning.parseSecrets();
+#ifdef USE_TINYUSB
+    _fileSystemV2->handleProvisioningResult(result);
+#else
+    adapter.handleProvisioningResult(result);
+#endif
 #else
     check_valid_ssid(); // non-fs-backed, sets global credentials within network
                         // iface

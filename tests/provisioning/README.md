@@ -8,8 +8,10 @@ The tests compile the production shared parser and ConfigJson converters against
 small Arduino/application/LittleFS shims and the real ArduinoJson implementation. They
 cover read failures (including NoMemory), credential validation, alternative
 networks up to 128 entries, country codes, partial-document SD fallback, diagnostic
-formatting/cadence/LED overrides, JSON handoff allocation release, and native LittleFS adapter handle closure/unmounting. The halt
-loop is interrupted by a test-only exception from the delay shim after two prints.
+formatting/cadence/LED overrides, returned warnings on validation failure,
+LittleFS result reporting, JSON handoff allocation release, and LittleFS adapter
+handle closure/unmounting. The halt loop is interrupted by a test-only exception
+from the delay shim after two prints.
 
 These host tests do not emulate native filesystems or USB. Hardware validation
 must still cover file closure, LittleFS unmount on online/offline exits, USB

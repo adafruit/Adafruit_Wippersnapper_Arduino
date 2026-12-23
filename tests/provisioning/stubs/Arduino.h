@@ -8,6 +8,7 @@ public:
   String(const char *s = "") : value(s) {}
   String(std::string s) : value(s) {}
   const char *c_str() const { return value.c_str(); }
+  size_t length() const { return value.length(); }
   void trim() {
     auto first = value.find_first_not_of(" \r\n\t");
     value = first == std::string::npos

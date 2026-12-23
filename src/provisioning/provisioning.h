@@ -16,17 +16,28 @@
 #include "components/statusLED/Wippersnapper_StatusLED.h"
 #include "filesystem_adapter.h"
 
-void provisioningWarning(filesystemAdapter &adapter, const String &message);
+String provisioningDiagnostic(const char *prefix, const String &message);
+void provisioningWarning(const String &message);
 [[noreturn]] void
-provisioningHalt(filesystemAdapter &adapter, const String &message,
-                 ws_led_status_t status = WS_LED_STATUS_ERROR_RUNTIME);
+provisioningHalt(const String &message,
+                ws_led_status_t status = WS_LED_STATUS_ERROR_RUNTIME);
+
+/** Parsing outcomes; concrete adapters decide how to report them. */
+struct ProvisioningResult {
+  String error;
+  String alternativeNetworksWarning;
+  String countryWarning;
+  // Validation must fail even if allocating the diagnostic text fails.
+  bool success = false;
+  bool ok() const { return success; }
+};
 
 /** Boot-time parser; the caller owns the adapter and must outlive this object.
  */
 class Provisioning {
 public:
   explicit Provisioning(filesystemAdapter &adapter) : _adapter(adapter) {}
-  void parseSecrets();
+  ProvisioningResult parseSecrets();
   void getSdCsPin();
 
 private:

@@ -29,12 +29,7 @@ struct JsonReadResult {
 class filesystemAdapter {
 public:
   virtual ~filesystemAdapter() = default;
-  /** Clear doc before reading; close the file and clear partial JSON on error. */
+  /** Clear doc before reading; close the file and clear partial JSON on error.
+   */
   virtual JsonReadResult readJson(const char *path, JsonDocument &doc) = 0;
-  /** Storage only: never print to serial, halt, or recursively report failures. */
-  virtual void appendDiagnostic(const char *) {}
-  /** Prepare backend services before the shared fatal diagnostic is emitted. */
-  virtual void prepareForHalt() {}
-  /** Called only after credentials have been parsed and validated. */
-  virtual void secretsComplete() {}
 };

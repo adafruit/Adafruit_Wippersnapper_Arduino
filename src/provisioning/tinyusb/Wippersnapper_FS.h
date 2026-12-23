@@ -30,6 +30,7 @@
 // forward decl.
 class wippersnapper;
 struct displayConfig;
+struct ProvisioningResult;
 
 // global TinyUSB callbacks
 int32_t qspi_msc_write_cb_v2(uint32_t lba, uint8_t *buffer, uint32_t bufsize);
@@ -48,9 +49,7 @@ public:
   void initUSBMSC();
 
   JsonReadResult readJson(const char *path, JsonDocument &doc) override;
-  void appendDiagnostic(const char *message) override;
-  void prepareForHalt() override;
-  void secretsComplete() override;
+  void handleProvisioningResult(const ProvisioningResult &result);
 
   bool writeFSContents();
   void fsHalt(String msg);
@@ -69,6 +68,10 @@ public:
   void createDisplayConfig();
 #endif
 private:
+  void appendDiagnostic(const char *message);
+  void prepareForHalt();
+  void secretsComplete();
+  void reportWarning(const String &message);
   bool _bootLogReady = false;
   bool _is_secrets_file_empty = false;
 };

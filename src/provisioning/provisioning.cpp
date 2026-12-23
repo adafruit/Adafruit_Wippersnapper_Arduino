@@ -15,8 +15,8 @@
 #include "provisioning.h"
 #include "wippersnapper.h"
 
-namespace {
-String diagnostic(const char *prefix, String message) {
+String provisioningDiagnostic(const char *prefix, const String &text) {
+  String message = text;
   message.trim();
   if (message.startsWith("ERROR: "))
     message.remove(0, 7);
@@ -26,21 +26,18 @@ String diagnostic(const char *prefix, String message) {
     message.remove(0, 13);
   return String(prefix) + message;
 }
-} // namespace
 
-void provisioningWarning(filesystemAdapter &adapter, const String &message) {
-  String line = diagnostic("WARNING: ", message);
-  adapter.appendDiagnostic(line.c_str());
+void provisioningWarning(const String &message) {
+  if (!message.length())
+    return;
+  String line = provisioningDiagnostic("WARNING: ", message);
   WS_DEBUG_PRINTLNVAR(line.c_str());
 }
 
-[[noreturn]] void provisioningHalt(filesystemAdapter &adapter,
-                                   const String &message,
-                                   ws_led_status_t status) {
-  adapter.prepareForHalt();
+[[noreturn]] void provisioningHalt(const String &message,
+                                 ws_led_status_t status) {
   statusLEDSolid(status);
-  String line = diagnostic("ERROR: ", message);
-  adapter.appendDiagnostic(line.c_str());
+  String line = provisioningDiagnostic("ERROR: ", message);
   for (;;) {
     WS_DEBUG_PRINTLNVAR(line.c_str());
     delay(5 * ONE_SECOND_IN_MS);
@@ -58,18 +55,24 @@ void Provisioning::getSdCsPin() {
   Ws->pin_sd_cs = Ws->_config_doc["exportedFromDevice"]["sd_cs_pin"] | 255;
 }
 
-void Provisioning::parseSecrets() {
+ProvisioningResult Provisioning::parseSecrets() {
+  ProvisioningResult outcome;
   JsonDocument doc;
   JsonReadResult result = _adapter.readJson("/secrets.json", doc);
-  if (result.status == JsonReadStatus::Missing)
-    provisioningHalt(
-        _adapter,
-        "No secrets.json found on filesystem - did you upload credentials?");
-  if (result.status == JsonReadStatus::OpenFailed)
-    provisioningHalt(_adapter, "Could not open secrets.json file for reading!");
-  if (result.status == JsonReadStatus::InvalidJson)
-    provisioningHalt(_adapter, String("Unable to parse secrets.json: ") +
-                                   result.error.c_str());
+  if (result.status == JsonReadStatus::Missing) {
+    outcome.error =
+        "No secrets.json found on filesystem - did you upload credentials?";
+    return outcome;
+  }
+  if (result.status == JsonReadStatus::OpenFailed) {
+    outcome.error = "Could not open secrets.json file for reading!";
+    return outcome;
+  }
+  if (result.status == JsonReadStatus::InvalidJson) {
+    outcome.error =
+        String("Unable to parse secrets.json: ") + result.error.c_str();
+    return outcome;
+  }
   Ws->_isWiFiMultiV2 = false;
   memset(Ws->_multiNetworksV2, 0, sizeof(Ws->_multiNetworksV2));
   if (doc.containsKey("network_type_wifi")) {
@@ -90,10 +93,10 @@ void Provisioning::parseSecrets() {
       WS_DEBUG_PRINT("Network count: ");
       WS_DEBUG_PRINTLNVAR(altNetworkCount);
       if (altNetworkCount == 0) {
-        provisioningHalt(
-            _adapter,
+        outcome.error =
             "ERROR: No alternative network entries found under "
-            "network_type_wifi.alternative_networks in secrets.json!");
+            "network_type_wifi.alternative_networks in secrets.json!";
+        return outcome;
       }
       // check if over 3, warn user and take first three
       for (size_t i = 0; i < altNetworkCount; i++) {
@@ -101,7 +104,7 @@ void Provisioning::parseSecrets() {
           String msg = String("WARNING: More than 3 networks in secrets.json, "
                               "only the first 3 will be used. Not using ") +
                        (altnetworks[i]["network_ssid"] | "") + "\n";
-          provisioningWarning(_adapter, msg);
+          outcome.alternativeNetworksWarning = msg;
           break;
         }
         convertFromJson(altnetworks[i], Ws->_multiNetworksV2[i]);
@@ -113,13 +116,13 @@ void Provisioning::parseSecrets() {
       }
       Ws->_isWiFiMultiV2 = true;
     } else {
-      provisioningHalt(
-          _adapter, "ERROR: Unrecognised value type for "
-                    "network_type_wifi.alternative_networks in secrets.json!");
+      outcome.error = "ERROR: Unrecognised value type for "
+                      "network_type_wifi.alternative_networks in secrets.json!";
+      return outcome;
     }
   } else {
-    provisioningHalt(
-        _adapter, "ERROR: Could not find network_type_wifi in secrets.json!");
+    outcome.error = "ERROR: Could not find network_type_wifi in secrets.json!";
+    return outcome;
   }
 
   // Extract a config struct from the JSON document
@@ -135,25 +138,26 @@ void Provisioning::parseSecrets() {
         String("WARNING: network_country in secrets.json must be a "
                "two letter ISO 3166 code, such as \"GB\". Ignoring: ") +
         (country | "(not a string)") + "\n";
-    provisioningWarning(_adapter, msg);
+    outcome.countryWarning = msg;
   }
 
   // Validate the config struct is not filled with default values
   if (strcmp(Ws->_configV2.aio_user, "YOUR_IO_USERNAME_HERE") == 0 ||
       strcmp(Ws->_configV2.aio_key, "YOUR_IO_KEY_HERE") == 0) {
-    provisioningHalt(
-        _adapter,
+    outcome.error =
         "ERROR: Invalid IO credentials in secrets.json! TO FIX: Please change "
-        "io_username and io_key to match your Adafruit IO credentials!\n");
+        "io_username and io_key to match your Adafruit IO credentials!\n";
+    return outcome;
   }
 
   if (strcmp(Ws->_configV2.network.ssid, "YOUR_WIFI_SSID_HERE") == 0 ||
       strcmp(Ws->_configV2.network.pass, "YOUR_WIFI_PASS_HERE") == 0) {
-    provisioningHalt(_adapter,
-                     "ERROR: Invalid network credentials in secrets.json! TO "
-                     "FIX: Please change network_ssid and network_password to "
-                     "match your Adafruit IO credentials!\n");
+    outcome.error = "ERROR: Invalid network credentials in secrets.json! TO "
+                    "FIX: Please change network_ssid and network_password to "
+                    "match your Adafruit IO credentials!\n";
+    return outcome;
   }
 
-  _adapter.secretsComplete();
+  outcome.success = true;
+  return outcome;
 }

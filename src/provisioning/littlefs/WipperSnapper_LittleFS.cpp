@@ -31,9 +31,17 @@
 
 WipperSnapper_LittleFS::WipperSnapper_LittleFS() {
   if (!LittleFS.begin())
-    provisioningHalt(*this, "Failure initializing LittleFS!");
+    provisioningHalt("Failure initializing LittleFS!");
 }
 WipperSnapper_LittleFS::~WipperSnapper_LittleFS() { LittleFS.end(); }
+
+void WipperSnapper_LittleFS::handleProvisioningResult(
+    const ProvisioningResult &result) {
+  provisioningWarning(result.alternativeNetworksWarning);
+  provisioningWarning(result.countryWarning);
+  if (!result.ok())
+    provisioningHalt(result.error);
+}
 
 JsonReadResult WipperSnapper_LittleFS::readJson(const char *path,
                                                 JsonDocument &doc) {
