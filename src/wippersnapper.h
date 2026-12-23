@@ -17,12 +17,6 @@
 #ifndef WIPPERSNAPPER_H
 #define WIPPERSNAPPER_H
 
-#if defined(ARDUINO_ARCH_ESP8266) &&                                         \
-    (defined(BUILD_OFFLINE_ONLY) || defined(OFFLINE_MODE_DEBUG) ||             \
-     defined(OFFLINE_MODE_WOKWI))
-#error "Offline mode is not supported on ESP8266."
-#endif
-
 // Debug Flags
 // #DEBUG_PROFILE 1 ///< Enable debug output for function profiling
 // Debug Flags
@@ -174,9 +168,7 @@
 #include "components/uart/controller.h"
 
 #include "provisioning/ConfigJson.h"
-#ifndef ARDUINO_ARCH_ESP8266
 #include "provisioning/sdcard/ws_sdcard.h"
-#endif
 #if defined(USE_TINYUSB)
 #include "provisioning/tinyusb/Wippersnapper_FS.h"
 #endif
@@ -298,9 +290,7 @@ public:
                    bool reboot = true);
   void errorWriteHangV2(const char *error);
 
-#ifndef ARDUINO_ARCH_ESP8266
   bool _is_offline_mode; ///< Global flag for if the device is in offline mode
-#endif
 
   // TODO: Do we need this?
   ws_board_status_t _boardStatusV2 =
@@ -311,9 +301,7 @@ public:
   Wippersnapper_FS *_fileSystemV2; ///< Instance of Filesystem (native USB)
   WipperSnapper_LittleFS
       *_littleFSV2;     ///< Instance of LittleFS Filesystem (non-native USB)
-#ifndef ARDUINO_ARCH_ESP8266
   ws_sdcard *_sdCardV2; ///< Instance of SD card class
-#endif
 
   // API v2 Components
   CheckinModel *CheckInModel = nullptr;  ///< Instance of CheckinModel class
@@ -368,12 +356,10 @@ public:
   uint16_t _brokerKeepAliveIntervalSeconds =
       0; /*!< Cached MQTT broker keepalive interval, in seconds. */
 
-#ifndef ARDUINO_ARCH_ESP8266
   std::vector<std::vector<uint8_t>>
       _sharedConfigBuffers; ///< Shared JSON config buffers for offline mode
   JsonDocument _config_doc; ///< Storage for the config.json file
   uint8_t pin_sd_cs;        ///< SD card chip select pin
-#endif
 private:
   void _init();
 
@@ -387,9 +373,7 @@ private:
   bool _loop_timer_started =
       false; ///< True once the current loopSleep() cycle's timer is armed
 #endif
-#ifndef ARDUINO_ARCH_ESP8266
   void blinkOfflineHeartbeat();
-#endif
 
   // MQTT topics
   char *_topicB2d;

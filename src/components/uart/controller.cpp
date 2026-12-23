@@ -345,16 +345,13 @@ void UARTController::update(bool force) {
     // Encode the UART input event message
     if (_uart_model->EncodeUartInputEvent()) {
       // Handle the UartInputEvent message
-#ifndef ARDUINO_ARCH_ESP8266
       if (Ws->_sdCardV2->isModeOffline()) {
         // TODO: Logging the UartInputEvent to SD card is not not implemented,
         // raise an error
         WS_DEBUG_PRINTLN(
             "[uart] ERROR: Unable to log UartInputEvent to SD card!");
         drv->SetDidReadSend(false);
-      } else
-#endif
-      {
+      } else {
         // In online mode, publish to Adafruit IO
         if (!Ws->PublishD2b(ws_signal_DeviceToBroker_uart_tag,
                             _uart_model->GetUartD2B())) {

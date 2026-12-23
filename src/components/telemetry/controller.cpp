@@ -283,26 +283,20 @@ void TelemetryController::update(bool force) {
     switch (metric.GetType()) {
     case ws_telemetry_Type_TM_RSSI: {
       float value = (float)metric.ReadRSSI();
-#ifndef ARDUINO_ARCH_ESP8266
       if (Ws->_sdCardV2->isModeOffline()) {
         delivered = Ws->_sdCardV2->LogTelemetryEventToSD(
             metric.GetName(), value, ws_sensor_Type_T_RAW);
-      } else
-#endif
-      {
+      } else {
         delivered = Publish(metric.GetType(), ws_sensor_Type_T_RAW, value);
       }
       break;
     }
     case ws_telemetry_Type_TM_BOOT_REASON: {
       const char *value = metric.ReadBootReason();
-#ifndef ARDUINO_ARCH_ESP8266
       if (Ws->_sdCardV2->isModeOffline()) {
         delivered =
             Ws->_sdCardV2->LogTelemetryEventToSD(metric.GetName(), value);
-      } else
-#endif
-      {
+      } else {
         delivered = Publish(metric.GetType(), ws_sensor_Type_T_BYTES, value);
       }
       break;

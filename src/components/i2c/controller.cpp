@@ -1101,10 +1101,8 @@ bool I2cController::Handle_Remove(ws_i2c_Remove *msg) {
     @returns  True if published successfully, False otherwise.
 */
 bool I2cController::publishProbed() {
-#ifndef ARDUINO_ARCH_ESP8266
   if (Ws->_sdCardV2->isModeOffline())
     return true;
-#endif
 
   if (!_i2c_model->EncodeProbed()) {
     WS_DEBUG_PRINTLN("[i2c] ERROR: Unable to encode ws_i2c_Probed message!");
@@ -1229,7 +1227,6 @@ void I2cController::update(bool force) {
       }
 
       // Check if this is a battery monitor reporting percentage
-#ifndef ARDUINO_ARCH_ESP8266
       if (Ws->_sdCardV2 != nullptr &&
           drv->_sensors[i].value == ws_sensor_Type_T_UNITLESS_PERCENT &&
           (strcmp(drv->GetDrvName(), "max17048") == 0 ||
@@ -1237,7 +1234,6 @@ void I2cController::update(bool force) {
            strcmp(drv->GetDrvName(), "sensor_mock") == 0)) {
         Ws->_sdCardV2->SetBatteryPercent(event.unitless_percent);
       }
-#endif
 
       // Fill the I2cDeviceEvent's sensor_event array submsg.
       _i2c_model->AddI2cDeviceSensorEvent(event, drv->_sensors[i]);
@@ -1255,22 +1251,19 @@ void I2cController::update(bool force) {
         drv->GetMuxAddress(), drv->GetMuxChannel());
     _i2c_model->EncodeI2cDeviceEvent();
 
-#ifndef ARDUINO_ARCH_ESP8266
-    if (Ws->_sdCardV2->isModeOffline()) {
-      if (!Ws->_sdCardV2->LogI2cDeviceEvent(_i2c_model->GetI2cDeviceEvent())) {
-        WS_DEBUG_PRINTLN(
-            "[i2c] ERROR: Unable to log the I2cDeviceEvent to SD!");
-        statusLEDSolid(WS_LED_STATUS_FS_WRITE);
-      }
-    } else
-#endif
-    {
+    if (!Ws->_sdCardV2->isModeOffline()) {
       // Online: wrap the device event in the i2c D2B envelope and publish it to
       // IO (mirrors publishProbed()'s D2B publish path).
       if (!_i2c_model->EncodeI2cDeviceEventD2B() ||
           !Ws->PublishD2b(ws_signal_DeviceToBroker_i2c_tag,
                           _i2c_model->GetI2cD2B())) {
         WS_DEBUG_PRINTLN("[i2c] ERROR: Unable to publish the I2cDeviceEvent!");
+      }
+    } else {
+      if (!Ws->_sdCardV2->LogI2cDeviceEvent(_i2c_model->GetI2cDeviceEvent())) {
+        WS_DEBUG_PRINTLN(
+            "[i2c] ERROR: Unable to log the I2cDeviceEvent to SD!");
+        statusLEDSolid(WS_LED_STATUS_FS_WRITE);
       }
     }
     drv->SetDidReadSend(true);

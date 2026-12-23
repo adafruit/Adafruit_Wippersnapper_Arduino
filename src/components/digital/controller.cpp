@@ -401,14 +401,7 @@ bool DigitalController::EncodePublishPinEvent(DigitalHardware *pin,
     snprintf(c_pin_name, sizeof(c_pin_name), "D%d", pin_num);
   }
 
-#ifndef ARDUINO_ARCH_ESP8266
-  if (Ws->_sdCardV2->isModeOffline()) {
-    if (!Ws->_sdCardV2->LogGPIOSensorEventToSD(pin_num, pin_value,
-                                               ws_sensor_Type_T_BOOLEAN))
-      return false;
-  } else
-#endif
-  {
+  if (!Ws->_sdCardV2->isModeOffline()) {
     WS_DEBUG_PRINT("[digital] Publish Event: ");
     WS_DEBUG_PRINTVAR(c_pin_name);
     WS_DEBUG_PRINT(" | value: ");
@@ -426,6 +419,10 @@ bool DigitalController::EncodePublishPinEvent(DigitalHardware *pin,
       return false;
     }
     WS_DEBUG_PRINTLN("[digital] Published!")
+  } else {
+    if (!Ws->_sdCardV2->LogGPIOSensorEventToSD(pin_num, pin_value,
+                                               ws_sensor_Type_T_BOOLEAN))
+      return false;
   }
 
   return true;

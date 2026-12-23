@@ -28,10 +28,6 @@ Pre-compiled binaries and UF2 files for supported hardware are provided on the [
 |[RP2040](https://github.com/earlephilhower/arduino-pico)| Raspberry Pi Pico RP2040 (i.e: Pico W) |
 |[ATSAMD](https://github.com/adafruit/ArduinoCore-samd/)|  SAMD51 MCU w/separate WiFi Co-Processor (i.e: Adafruit "AirLift")|
 
-ESP8266 supports online operation only. SD-card offline logging and its
-`config.json` configuration are excluded to conserve memory. WiFi and Adafruit
-IO credentials are still loaded from `secrets.json` in LittleFS.
-
 ## Contributing to Adafruit.io and WipperSnapper
 
 If you have a sensor, input, or output you'd like to add Adafruit IO support for it - [we have a guide for contributing a new sensor to Adafruit.io and WipperSnapper here](https://learn.adafruit.com/how-to-add-a-new-component-to-adafruit-io-wippersnapper).

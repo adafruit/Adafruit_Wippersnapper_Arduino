@@ -288,7 +288,6 @@ void wippersnapper::provision() {
   _littleFSV2 = new WipperSnapper_LittleFS();
 #endif
 
-#ifndef ARDUINO_ARCH_ESP8266
 // Determine if app is in SDLogger mode
 #ifdef USE_TINYUSB
   _fileSystemV2->GetSDCSPin();
@@ -309,8 +308,6 @@ void wippersnapper::provision() {
 #endif
     // SD card not initialized, so just continue with online-mode provisioning
   }
-
-#endif
 
 #ifdef USE_TINYUSB
   _fileSystemV2->parseSecrets();
@@ -587,7 +584,6 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   WS_DEBUG_PRINTLN("[mqtt] B2D decode ok");
 }
 
-#ifndef ARDUINO_ARCH_ESP8266
 /*!
     @brief    Decodes and parses a buffer containing configuration
               messages from the SD card.
@@ -613,8 +609,6 @@ void callDecodeB2D() {
     }
   }
 }
-
-#endif
 
 /*!
     @brief    Attempts to generate unique device identifier.
@@ -1244,7 +1238,6 @@ void wippersnapper::BlinkKATStatus() {
   }
 }
 
-#ifndef ARDUINO_ARCH_ESP8266
 /*!
     @brief  Blinks the status LED at a configurable interval for offline mode.
             Interval is parsed from config.json, defaults to 60 seconds.
@@ -1259,8 +1252,6 @@ void wippersnapper::blinkOfflineHeartbeat() {
     _sdCardV2->setPreviousHeartbeatIntervalMs(millis());
   }
 }
-
-#endif
 
 /*!
     @brief  Process incoming packets from the Adafruit IO MQTT broker for
@@ -1371,7 +1362,6 @@ void wippersnapper::connect() {
   WS_DEBUG_PRINT("Device UID: io-wipper-");
   WS_DEBUG_PRINTLNVAR(_device_uidV2);
 
-#ifndef ARDUINO_ARCH_ESP8266
   // If we are running in offline mode, we skip the network setup
   // and MQTT connection process and jump to the offline device config process
   // NOTE: After this, bail out of this function and run the app loop!!!
@@ -1415,8 +1405,6 @@ void wippersnapper::connect() {
 
     WS_DEBUG_PRINTLN("Running in online mode...");
   }
-
-#endif
 
   // Configures an Adafruit Arduino MQTT object
   WS_DEBUG_PRINTLN("Setting up MQTT client...");
@@ -1602,18 +1590,15 @@ void wippersnapper::loop() {
   }
 #endif
   Ws->_wdt->feed();
-#ifndef ARDUINO_ARCH_ESP8266
-  if (Ws->_sdCardV2->isModeOffline()) {
-    blinkOfflineHeartbeat();
-  } else
-#endif
-  {
+  if (!Ws->_sdCardV2->isModeOffline()) {
     // Handle networking functions
     NetworkFSM();
     pingBrokerV2();
     // Process incoming packets from wippersnapper MQTT Broker, stopping at a
     // components.Add so update() applies it before later messages
     ProcessPackets();
+  } else {
+    blinkOfflineHeartbeat();
   }
 
   // Apply runtime component adds received outside the MQTT callback

@@ -14,7 +14,6 @@
  */
 #ifndef WS_SDCARD_H
 #define WS_SDCARD_H
-#ifndef ARDUINO_ARCH_ESP8266
 #include "RTClib.h"
 #include "SdFat_Adafruit_Fork.h"
 #include "StreamUtils.h"
@@ -152,5 +151,4 @@ private:
                                   ///< that ApplySleepConfig() must apply
 };
 extern wippersnapper *Ws;
-#endif // !ARDUINO_ARCH_ESP8266
 #endif // WS_SDCARD_H
