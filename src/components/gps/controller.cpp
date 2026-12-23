@@ -14,11 +14,14 @@
  *
  */
 #include "controller.h"
+#include <memory>
+#include <new>
 
 /*!
- * @brief Constructor for GPSController.
+ * @brief Constructor for GPSController. The model is only allocated once a
+ *        GPS is added.
  */
-GPSController::GPSController() { _gps_model = new GPSModel(); }
+GPSController::GPSController() { _gps_model = nullptr; }
 
 /*!
  * @brief Destructor for GPSController.
@@ -101,6 +104,17 @@ bool GPSController::Handle_GpsDeviceAddOrReplace(ws_gps_Add *msg) {
     return false;
   }
 
+  // Only kept if a GPS is added
+  std::unique_ptr<GPSModel> new_model;
+  if (_gps_model == nullptr) {
+    new_model.reset(new (std::nothrow) GPSModel());
+    if (!new_model) {
+      WS_DEBUG_PRINTLN("[gps] ERROR: Not enough memory for a GPS!");
+      Ws->error_handler->publishDeviceError("Not enough memory for a GPS!");
+      return false;
+    }
+  }
+
   bool did_add = false;
 
   if (msg->has_add_uart) {
@@ -144,6 +158,8 @@ bool GPSController::Handle_GpsDeviceAddOrReplace(ws_gps_Add *msg) {
 
   if (!did_add) {
     WS_DEBUG_PRINTLN("[gps] ERROR: Failed to add GPS device!");
+  } else if (new_model) {
+    _gps_model = new_model.release();
   }
   return did_add;
 }
