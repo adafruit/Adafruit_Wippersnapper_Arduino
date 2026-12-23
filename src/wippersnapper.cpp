@@ -57,7 +57,8 @@ wippersnapper::wippersnapper()
       _i2c_controller(nullptr), _uart_controller(nullptr),
       _pixels_controller(nullptr), _pwm_controller(nullptr),
       _servo_controller(nullptr), _telemetry_controller(nullptr), _wdt(nullptr),
-      _device_uidV2(nullptr), _mqtt_client_id(nullptr) {}
+      _device_uidV2(nullptr), _mqtt_client_id(nullptr) {
+}
 
 /*!
     @brief    Registers this instance as the global Ws pointer and

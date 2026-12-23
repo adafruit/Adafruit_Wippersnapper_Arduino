@@ -16,7 +16,7 @@
 #include "drivers/drvBase.h"
 
 /*!
-    @brief     Lambda function to create a drvBase driver instance
+    @brief     Function pointer to create a drvBase driver instance
       @param    i2c
                   The desired I2C interface.
       @param    addr
@@ -27,11 +27,18 @@
                   The i2c driver's name.
 */
 using FnCreateI2CSensorDriver =
-    std::function<drvBase *(TwoWire *, uint16_t, uint32_t, const char *)>;
+    drvBase *(*)(TwoWire *, uint16_t, uint32_t, const char *);
+
+struct I2cSensorFactoryEntry {
+  char name[DRV_BASE_NAME_LEN];   ///< Driver name, stored inline in flash.
+  FnCreateI2CSensorDriver create; ///< Driver constructor.
+};
+
 
 // Factory for creating a new I2C SENSOR drivers
 // NOTE: When you add a new SENSOR driver, make sure to add it to the factory!
-static const std::map<std::string, FnCreateI2CSensorDriver> I2cFactorySensor = {
+// Store names and constructor pointers in flash without startup allocations.
+static const I2cSensorFactoryEntry I2cFactorySensor[] PROGMEM = {
     {"sensor_mock",
      [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
         const char *driver_name) -> drvBase * {
@@ -516,6 +523,7 @@ static const std::map<std::string, FnCreateI2CSensorDriver> I2cFactorySensor = {
        return new drvVl6180x(i2c, addr, mux_channel, driver_name);
      }}}; ///< I2C driver factory
 
+
 /*!
     @brief  Creates an I2C driver by name
     @param    driver_name
@@ -530,12 +538,18 @@ static const std::map<std::string, FnCreateI2CSensorDriver> I2cFactorySensor = {
 */
 drvBase *CreateI2cSensorDrv(const char *driver_name, TwoWire *i2c,
                             uint16_t addr, uint32_t i2c_mux_channel) {
-  auto it = I2cFactorySensor.find(driver_name);
-  if (it == I2cFactorySensor.end()) {
+  if (driver_name == nullptr)
     return nullptr;
+
+  for (const auto &entry : I2cFactorySensor) {
+    if (strcmp_P(driver_name, entry.name) == 0) {
+      FnCreateI2CSensorDriver create;
+      memcpy_P(&create, &entry.create, sizeof(create));
+      return create(i2c, addr, i2c_mux_channel, driver_name);
+    }
   }
 
-  return it->second(i2c, addr, i2c_mux_channel, driver_name);
+  return nullptr;
 }
 
 /*!
@@ -900,6 +914,7 @@ bool I2cController::Handle_Add(ws_i2c_Add *msg) {
     @returns  True if probe completed and results published, False otherwise.
 */
 bool I2cController::Handle_Probe(pb_istream_t *stream) {
+  I2cModel::ProbeContext buffers; // Stack owner; scan arrays live on the heap.
   // address_spaces/addresses are nanopb *callback* fields inside the ws_i2c_B2D
   // `payload` oneof. nanopb zeroes the oneof member when it first sets the
   // union tag, wiping callbacks pre-set on b2d.payload.probe — so decoding the
@@ -907,11 +922,19 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
   // no error). Decode the Probe as a standalone submessage instead, where the
   // callbacks survive.
   ws_i2c_Probe probe = ws_i2c_Probe_init_zero;
-  _i2c_model->SetupProbeDecodeCallbacks(&probe);
+  if (!_i2c_model->beginProbe(buffers, &probe)) {
+    Ws->error_handler->publishComponentError(
+        ws_i2c_Descriptor{}, "An I2C probe is already active!");
+    return false;
+  }
   if (!ws_pb_decode_oneof_submsg(stream, ws_i2c_B2D_probe_tag,
                                  ws_i2c_Probe_fields, &probe)) {
-    Ws->error_handler->publishComponentError(ws_i2c_Descriptor{},
-                                             "Failed to decode Probe message!");
+    bool allocation_failed = _i2c_model->probeAllocationFailed();
+    _i2c_model->endProbe();
+    Ws->error_handler->publishComponentError(
+        ws_i2c_Descriptor{}, allocation_failed
+            ? "Not enough memory for I2C probe!"
+            : "Failed to decode Probe message!");
     return false;
   }
 
@@ -923,7 +946,12 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
   uint32_t *addresses = _i2c_model->GetProbeAddresses();
   size_t addresses_count = _i2c_model->GetProbeAddressesCount();
 
-  _i2c_model->ClearProbed();
+  if (!_i2c_model->prepareProbeResults()) {
+    _i2c_model->endProbe();
+    Ws->error_handler->publishComponentError(
+        ws_i2c_Descriptor{}, "Not enough memory for I2C probe results!");
+    return false;
+  }
 
   for (size_t i = 0; i < spaces_count; i++) {
     ws_i2c_AddressSpaceResult *result = _i2c_model->GetNextProbedResult();
@@ -943,7 +971,7 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
 
     // Get the found-addresses buffer for this result index
     size_t result_idx = i;
-    uint32_t *found_buf = _i2c_model->GetFoundAddressBuf(result_idx);
+    uint8_t *found_buf = _i2c_model->GetFoundAddressBuf(result_idx);
     size_t *found_count = _i2c_model->GetFoundAddressCount(result_idx);
     if (found_buf == nullptr || found_count == nullptr) {
       Ws->error_handler->publishDeviceError(
@@ -967,7 +995,9 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
     WS_DEBUG_PRINTLN(" devices.");
   }
 
-  if (!publishProbed()) {
+  bool published = publishProbed();
+  _i2c_model->endProbe();
+  if (!published) {
     Ws->error_handler->publishComponentError(
         ws_i2c_Descriptor{}, "Failed to publish Probed results!");
     return false;
