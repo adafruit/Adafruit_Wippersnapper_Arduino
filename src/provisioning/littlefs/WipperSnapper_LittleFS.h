@@ -15,10 +15,8 @@
 #ifndef WIPPERSNAPPER_LITTLEFS_V2_H
 #define WIPPERSNAPPER_LITTLEFS_V2_H
 
-#include "../filesystem_adapter.h"
+#include "../provisioning.h"
 #include <LittleFS.h>
-
-struct ProvisioningResult;
 
 /*!
     @brief  Class that handles WipperSnapper's LittleFS filesystem.

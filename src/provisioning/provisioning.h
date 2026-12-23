@@ -13,8 +13,27 @@
  *
  */
 #pragma once
+#include "ConfigJson.h"
 #include "components/statusLED/Wippersnapper_StatusLED.h"
-#include "filesystem_adapter.h"
+#include <Arduino.h>
+
+enum class JsonReadStatus { Ok, Missing, OpenFailed, InvalidJson };
+struct JsonReadResult {
+  JsonReadStatus status;
+  DeserializationError error;
+  JsonReadResult(JsonReadStatus s,
+                 DeserializationError e = DeserializationError::Ok)
+      : status(s), error(e) {}
+};
+
+/** Non-owning provisioning backend. Native handles never escape readJson(). */
+class filesystemAdapter {
+public:
+  virtual ~filesystemAdapter() = default;
+  /** Clear doc before reading; close the file and clear partial JSON on error.
+   */
+  virtual JsonReadResult readJson(const char *path, JsonDocument &doc) = 0;
+};
 
 String provisioningDiagnostic(const char *prefix, const String &message);
 void provisioningWarning(const String &message);
