@@ -437,8 +437,7 @@ bool handleCheckinResponse(pb_istream_t *stream) {
               Protobuf message's tag type.
     @returns  True if decoded and executed successfully, False otherwise.
 */
-static bool dispatchBrokerToDevice(pb_istream_t *stream,
-                                   pb_size_t tag) {
+static bool dispatchBrokerPayload(pb_istream_t *stream, pb_size_t tag) {
   // Pass to class' router based on tag type
   switch (tag) {
   case ws_signal_BrokerToDevice_error_tag:
@@ -502,7 +501,7 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
     return false;
   }
 
-  if (dispatchBrokerToDevice(stream, field->tag))
+  if (dispatchBrokerPayload(stream, field->tag))
     return true;
   // nanopb sets errmsg for every decoding error
   if (stream->errmsg != nullptr)
@@ -520,8 +519,8 @@ struct BrokerPayloadView {
   pb_size_t tag = 0;
 };
 
-static bool captureBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
-                                 void **arg) {
+static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
+                              void **arg) {
   auto *payload = static_cast<BrokerPayloadView *>(*arg);
   payload->stream = *stream;
   payload->tag = field->tag;
@@ -535,7 +534,7 @@ static bool captureBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
 static bool __attribute__((noinline))
 decodeBrokerPayload(pb_istream_t *stream, BrokerPayloadView *payload) {
   ws_signal_BrokerToDevice envelope = ws_signal_BrokerToDevice_init_default;
-  envelope.cb_payload.funcs.decode = captureBrokerPayload;
+  envelope.cb_payload.funcs.decode = saveBrokerPayload;
   envelope.cb_payload.arg = payload;
   return pb_decode(stream, ws_signal_BrokerToDevice_fields, &envelope);
 }
@@ -592,7 +591,7 @@ void cbBrokerToDevice(char *data, uint16_t len) {
     return;
   }
   if (payload.tag != 0 &&
-      !dispatchBrokerToDevice(&payload.stream, payload.tag)) {
+      !dispatchBrokerPayload(&payload.stream, payload.tag)) {
     if (payload.stream.errmsg != nullptr) {
       WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D payload decode failed: ");
       WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&payload.stream));

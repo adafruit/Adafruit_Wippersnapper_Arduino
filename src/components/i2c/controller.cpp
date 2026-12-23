@@ -678,8 +678,7 @@ I2cController::DecodeAndHandleAdd(pb_istream_t *stream) {
   return Handle_Add(&add);
 }
 
-bool __attribute__((noinline))
-I2cController::DecodeAndHandleModify(pb_istream_t *stream) {
+bool I2cController::DecodeAndHandleModify(pb_istream_t *stream) {
   // The nested Add settings use the same standalone decoding as an Add request.
   ws_i2c_Modify modify = ws_i2c_Modify_init_zero;
   _i2c_model->SetupAddDecodeCallbacks(&modify.add);
