@@ -38,6 +38,7 @@
     defined(ARDUINO_ADAFRUIT_FEATHER_RP2040) ||                                \
     defined(ARDUINO_XIAO_ESP32S3) || defined(ARDUINO_ARCH_RP2040)
 #include "Wippersnapper_FS.h"
+#include "../provisioning.h"
 // Build metadata from generate_ws_version.py, see wippersnapper.cpp
 #if defined(__has_include)
 #if __has_include("../../ws_version.h")
@@ -157,7 +158,8 @@ Wippersnapper_FS::Wippersnapper_FS() {
         "Please edit the secrets.json file. Then, reset your board.\n");
     fsHalt("The secrets.json file on the WIPPER drive contains default "
            "values\n. Using a text editor, edit it to reflect your Adafruit IO "
-           "and WiFi credentials. Then, reset the board.");
+           "and WiFi credentials. Then, reset the board.",
+           WS_LED_STATUS_FS_WRITE);
   }
 }
 
@@ -170,30 +172,22 @@ Wippersnapper_FS::~Wippersnapper_FS() {
 }
 
 /*!
-    @brief    Attempts to obtain the hardware's CS pin from the
-              config.json file.
+    @brief    Read a JSON document, closing the native handle on every path.
 */
-void Wippersnapper_FS::GetSDCSPin() {
-  File32 file_cfg;
-  DeserializationError error;
-  // Attempt to open and deserialize the config.json file
-  file_cfg = wipperFatFs_v2.open("/config.json");
-  if (!file_cfg) {
-    Ws->pin_sd_cs = 255;
-    return;
-  }
-
-  error = deserializeJson(Ws->_config_doc, file_cfg);
+JsonReadResult Wippersnapper_FS::readJson(const char *path, JsonDocument &doc) {
+  doc.clear();
+  if (!wipperFatFs_v2.exists(path))
+    return {JsonReadStatus::Missing};
+  File32 file = wipperFatFs_v2.open(path, FILE_READ);
+  if (!file)
+    return {JsonReadStatus::OpenFailed};
+  DeserializationError error = deserializeJson(doc, file);
+  file.close();
   if (error) {
-    file_cfg.close();
-    Ws->pin_sd_cs = 255;
-    return;
+    doc.clear();
+    return {JsonReadStatus::InvalidJson, error};
   }
-
-  // Parse config.json and save the SD CS pin
-  JsonObject exportedFromDevice = Ws->_config_doc["exportedFromDevice"];
-  Ws->pin_sd_cs = exportedFromDevice["sd_cs_pin"] | 255;
-  file_cfg.close();
+  return {JsonReadStatus::Ok};
 }
 
 /*!
@@ -303,6 +297,7 @@ void Wippersnapper_FS::eraseCPFS() {
     @brief    Erases the existing "wipper_boot_out.txt" file from the FS.
 */
 void Wippersnapper_FS::eraseBootFile() {
+  _bootLogReady = false;
   // overwrite previous boot_out file on each boot
   if (wipperFatFs_v2.exists("/wipper_boot_out.txt"))
     wipperFatFs_v2.remove("/wipper_boot_out.txt");
@@ -361,6 +356,7 @@ bool Wippersnapper_FS::createBootFile() {
   } else {
     bootFile.close();
   }
+  _bootLogReady = is_success;
   return is_success;
 }
 
@@ -394,103 +390,9 @@ void Wippersnapper_FS::createSecretsFile() {
 }
 
 /*!
-    @brief    Parses a secrets.json file on the flash filesystem.
+    @brief    Log a sanitized credentials summary after successful parsing.
 */
-void Wippersnapper_FS::parseSecrets() {
-  // Attempt to open the secrets.json file for reading
-  File32 secretsFile = wipperFatFs_v2.open("/secrets.json");
-  if (!secretsFile) {
-    fsHalt("ERROR: Could not open secrets.json file for reading!");
-  }
-
-  // Attempt to deserialize the file's JSON document
-  JsonDocument doc;
-  DeserializationError error = deserializeJson(doc, secretsFile);
-  if (error) {
-    fsHalt(String("ERROR: Unable to parse secrets.json file - "
-                  "deserializeJson() failed with code") +
-           error.c_str());
-  }
-
-  if (doc.containsKey("network_type_wifi")) {
-    // set default network config
-    convertFromJson(doc["network_type_wifi"], Ws->_configV2.network);
-
-    if (!doc["network_type_wifi"].containsKey("alternative_networks")) {
-      // do nothing extra, we already have the only network
-      WS_DEBUG_PRINTLN("Found single wifi network in secrets.json");
-
-    } else if (doc["network_type_wifi"]["alternative_networks"]
-                   .is<JsonArray>()) {
-
-      WS_DEBUG_PRINTLN("Found multiple wifi networks in secrets.json");
-      // Parse network credentials from array in secrets
-      JsonArray altnetworks = doc["network_type_wifi"]["alternative_networks"];
-      int8_t altNetworkCount = (int8_t)altnetworks.size();
-      WS_DEBUG_PRINT("Network count: ");
-      WS_DEBUG_PRINTLNVAR(altNetworkCount);
-      if (altNetworkCount == 0) {
-        fsHalt("ERROR: No alternative network entries found under "
-               "network_type_wifi.alternative_networks in secrets.json!");
-      }
-      // check if over 3, warn user and take first three
-      for (int i = 0; i < altNetworkCount; i++) {
-        if (i >= 3) {
-          String msg = String("WARNING: More than 3 networks in secrets.json, "
-                              "only the first 3 will be used. Not using ") +
-                       (altnetworks[i]["network_ssid"] | "") + "\n";
-          writeToBootOut(msg.c_str());
-          break;
-        }
-        convertFromJson(altnetworks[i], Ws->_multiNetworksV2[i]);
-        WS_DEBUG_PRINT("Added SSID: ");
-        WS_DEBUG_PRINTLNVAR(Ws->_multiNetworksV2[i].ssid);
-        WS_DEBUG_PRINT("PASS: (");
-        WS_DEBUG_PRINTVAR(strlen(Ws->_multiNetworksV2[i].pass));
-        WS_DEBUG_PRINTLN(" chars)");
-      }
-      Ws->_isWiFiMultiV2 = true;
-    } else {
-      fsHalt("ERROR: Unrecognised value type for "
-             "network_type_wifi.alternative_networks in secrets.json!");
-    }
-  } else {
-    fsHalt("ERROR: Could not find network_type_wifi in secrets.json!");
-  }
-
-  // Extract a config struct from the JSON document
-  Ws->_configV2 = doc.as<secretsConfig>();
-
-  // Parse the optional WiFi country, an invalid one is ignored
-  JsonVariantConst country = doc["network_type_wifi"]["network_country"];
-  // TODO: if the v1 write-only-if-changed boot file
-  // (adafruit/Adafruit_Wippersnapper_Arduino#656) comes to v2, warnings
-  // must be part of the content it compares, not appended each boot
-  if (!parseCountryCode(country, Ws->_configV2.network_country)) {
-    String msg =
-        String("WARNING: network_country in secrets.json must be a "
-               "two letter ISO 3166 code, such as \"GB\". Ignoring: ") +
-        (country | "(not a string)") + "\n";
-    writeToBootOut(msg.c_str());
-  }
-
-  // Validate the config struct is not filled with default values
-  if (strcmp(Ws->_configV2.aio_user, "YOUR_IO_USERNAME_HERE") == 0 ||
-      strcmp(Ws->_configV2.aio_key, "YOUR_IO_KEY_HERE") == 0) {
-    writeToBootOut(
-        "ERROR: Invalid IO credentials in secrets.json! TO FIX: Please change "
-        "io_username and io_key to match your Adafruit IO credentials!\n",
-        true);
-  }
-
-  if (strcmp(Ws->_configV2.network.ssid, "YOUR_WIFI_SSID_HERE") == 0 ||
-      strcmp(Ws->_configV2.network.pass, "YOUR_WIFI_PASS_HERE") == 0) {
-    writeToBootOut("ERROR: Invalid network credentials in secrets.json! TO "
-                   "FIX: Please change network_ssid and network_password to "
-                   "match your Adafruit IO credentials!\n",
-                   true);
-  }
-
+void Wippersnapper_FS::secretsComplete() {
   // Users share this file when asking for help, so never log the WiFi
   // password or IO key, only their lengths
   String secrets = String("Secrets Contents\nNetwork SSID: ") +
@@ -499,9 +401,6 @@ void Wippersnapper_FS::parseSecrets() {
                    " chars)\nIO username: " + Ws->_configV2.aio_user +
                    "\nIO key: (" + strlen(Ws->_configV2.aio_key) + " chars)\n";
   writeToBootOut(secrets.c_str());
-
-  // Close secrets.json file
-  secretsFile.close();
 }
 
 /*!
@@ -517,49 +416,38 @@ void Wippersnapper_FS::parseSecrets() {
                 lines and warnings.
 */
 void Wippersnapper_FS::writeToBootOut(PGM_P str, bool halt) {
+  if (halt) provisioningHalt(*this, str);
   File32 bootFile = wipperFatFs_v2.open("/wipper_boot_out.txt", FILE_WRITE);
   if (bootFile) {
     bootFile.print(str);
     bootFile.flush();
     bootFile.close();
   }
-  if (halt)
-    fsHalt(str); // prints it repeatedly
   WS_DEBUG_PRINTVAR(str);
 }
 
 /*!
-    @brief    Halts execution and blinks the status LEDs yellow.
+    @brief    Reports a fatal provisioning error using the shared halt loop.
     @param    msg
                 Error message to print to serial console.
 */
-void Wippersnapper_FS::fsHalt(String msg) {
-  TinyUSBDevice.attach();
-  delay(500);
-  statusLEDSolid(WS_LED_STATUS_FS_WRITE);
-  while (1) {
-    WS_DEBUG_PRINT("Execution Halted: ");
-    WS_DEBUG_PRINTLNVAR(msg.c_str());
-    delay(5 * ONE_SECOND_IN_MS);
-    yield();
-  }
+void Wippersnapper_FS::fsHalt(String msg) { provisioningHalt(*this, msg); }
+void Wippersnapper_FS::fsHalt(String msg, ws_led_status_t status) {
+  provisioningHalt(*this, msg, status);
 }
-
-/*!
-    @brief    Halts execution and blinks the status LEDs yellow.
-    @param    msg
-                Error message to print to serial console.
-*/
-void Wippersnapper_FS::fsHalt(String msg, ws_led_status_t ledStatusColor) {
+void Wippersnapper_FS::prepareForHalt() {
   TinyUSBDevice.attach();
   delay(500);
-  statusLEDSolid(ledStatusColor);
-  while (1) {
-    WS_DEBUG_PRINT("Execution Halted: ");
-    WS_DEBUG_PRINTLNVAR(msg.c_str());
-    delay(5 * ONE_SECOND_IN_MS);
-    yield();
-  }
+}
+void Wippersnapper_FS::appendDiagnostic(const char *message) {
+  if (!_bootLogReady)
+    return;
+  File32 file = wipperFatFs_v2.open("/wipper_boot_out.txt", FILE_WRITE);
+  if (!file)
+    return;
+  file.println(message);
+  file.flush();
+  file.close();
 }
 
 #ifdef ARDUINO_FUNHOUSE_ESP32S2

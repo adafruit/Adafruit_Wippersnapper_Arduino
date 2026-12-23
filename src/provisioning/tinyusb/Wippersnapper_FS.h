@@ -24,6 +24,7 @@
 #include "fatfs/diskio.h"
 // clang-format on
 
+#include "../filesystem_adapter.h"
 #include "wippersnapper.h"
 
 // forward decl.
@@ -39,14 +40,17 @@ void qspi_msc_flush_cb_v2(void);
     @brief  Class that handles Wippersnapper's optional filesystem commands
                 and storage.
 */
-class Wippersnapper_FS {
+class Wippersnapper_FS : public filesystemAdapter {
 public:
   Wippersnapper_FS();
   ~Wippersnapper_FS();
 
   void initUSBMSC();
 
-  void GetSDCSPin();
+  JsonReadResult readJson(const char *path, JsonDocument &doc) override;
+  void appendDiagnostic(const char *message) override;
+  void prepareForHalt() override;
+  void secretsComplete() override;
 
   bool writeFSContents();
   void fsHalt(String msg);
@@ -60,12 +64,12 @@ public:
   // Secrets.json API
   void createSecretsFile();
   bool getSecretsFile();
-  void parseSecrets();
 #ifdef ARDUINO_FUNHOUSE_ESP32S2
   void parseDisplayConfig(displayConfig &displayFile);
   void createDisplayConfig();
 #endif
 private:
+  bool _bootLogReady = false;
   bool _is_secrets_file_empty = false;
 };
 extern wippersnapper *Ws;

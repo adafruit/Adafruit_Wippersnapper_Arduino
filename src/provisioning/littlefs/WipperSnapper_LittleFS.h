@@ -15,23 +15,16 @@
 #ifndef WIPPERSNAPPER_LITTLEFS_V2_H
 #define WIPPERSNAPPER_LITTLEFS_V2_H
 
-#include "wippersnapper.h"
+#include "../filesystem_adapter.h"
 #include <LittleFS.h>
-
-// forward decl.
-class wippersnapper;
 
 /*!
     @brief  Class that handles WipperSnapper's LittleFS filesystem.
 */
-class WipperSnapper_LittleFS {
+class WipperSnapper_LittleFS : public filesystemAdapter {
 public:
   WipperSnapper_LittleFS();
   ~WipperSnapper_LittleFS();
-  void parseSecrets();
-  void fsHalt(String msg,
-              ws_led_status_t status_state = WS_LED_STATUS_ERROR_RUNTIME);
-  void GetSDCSPin();
+  JsonReadResult readJson(const char *path, JsonDocument &doc) override;
 };
-extern wippersnapper *Ws;
 #endif // WIPPERSNAPPER_LITTLEFS_H
