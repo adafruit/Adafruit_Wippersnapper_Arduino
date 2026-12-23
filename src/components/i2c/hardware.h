@@ -16,6 +16,7 @@
 #define WS_I2C_HARDWARE_H
 #include "drivers/drvBase.h" ///< Base driver class
 #include "wippersnapper.h"
+#include <bitset>
 
 #ifdef ARDUINO_ARCH_RP2040
 // Wire uses GPIO4 (SDA) and GPIO5 (SCL) automatically.
@@ -31,7 +32,7 @@
 /** Defines the result codes returned by I2cHardware::ProbeAddresses() */
 typedef enum {
   WS_I2C_PROBE_OK = 0,               // Probe completed
-  WS_I2C_PROBE_ERR_INVALID_ARGS = 1, // Null result/found_buf/found_count
+  WS_I2C_PROBE_ERR_INVALID_ARGS = 1, // Null result/found
   WS_I2C_PROBE_ERR_NO_MUX = 2,       // AddressSpace specifies MUX, none on bus
   WS_I2C_PROBE_ERR_TOO_MANY_ADDRS = 3, // Address list exceeds MAX_I2C_ADDRESSES
 } ws_i2c_probe_err_t;
@@ -55,7 +56,7 @@ public:
   ws_i2c_probe_err_t ProbeAddresses(ws_i2c_AddressSpace *address_space,
                                     uint32_t *addresses, size_t addresses_count,
                                     ws_i2c_AddressSpaceResult *result,
-                                    uint32_t *found_buf, size_t *found_count);
+                                    std::bitset<128> *found);
   static const char *ProbeErrorToString(ws_i2c_probe_err_t err);
   TwoWire *GetBus();
   /*!

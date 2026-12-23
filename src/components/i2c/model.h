@@ -17,6 +17,7 @@
 #define WS_I2C_MODEL_H
 #include "wippersnapper.h"
 #include <Adafruit_Sensor.h>
+#include <bitset>
 #include <protos/display.pb.h>
 
 #define MAX_DEVICE_EVENTS 16 ///< Maximum number of SensorEvents within I2cEvent
@@ -113,6 +114,22 @@ public:
       @returns The number of probe addresses.
   */
   size_t GetProbeAddressesCount();
+  /*!
+      @brief    Checks whether a Probe is being handled.
+      @returns  True between BeginProbe() and EndProbe(), False otherwise.
+  */
+  bool IsProbing();
+  /*!
+      @brief    Allocates the probe buffers, which only exist while a Probe is
+                handled. Must not be called while IsProbing().
+      @returns  True if the buffers were allocated, False otherwise.
+  */
+  bool BeginProbe();
+  /*!
+      @brief    Frees the probe buffers and clears the message that points to
+                them.
+  */
+  void EndProbe();
   /// Clears probed results.
   void ClearProbed();
   /*!
@@ -121,19 +138,13 @@ public:
   */
   ws_i2c_AddressSpaceResult *GetNextProbedResult();
   /*!
-      @brief    Returns the found-address buffer for a given index.
+      @brief    Returns the addresses found on an address space, bit N is
+                address N.
       @param    idx
                 The address space index.
-      @returns  Pointer to the found-address buffer.
+      @returns  Pointer to the found addresses, nullptr if idx is invalid.
   */
-  uint32_t *GetFoundAddressBuf(size_t idx);
-  /*!
-      @brief    Returns the found-address count for a given index.
-      @param    idx
-                The address space index.
-      @returns  Pointer to the found-address count.
-  */
-  size_t *GetFoundAddressCount(size_t idx);
+  std::bitset<128> *GetFoundAddresses(size_t idx);
   bool EncodeProbed();
   // DeviceEvent Message API
   void ClearI2cDeviceEvent();
@@ -146,18 +157,15 @@ public:
                                ws_i2c_Add_TypesEntry type_entry);
 
 private:
-  // Probe decode buffers
-  ws_i2c_AddressSpace _probe_spaces[MAX_PROBE_SPACES];
-  size_t _probe_spaces_count;
-  uint32_t _probe_addresses[MAX_PROBE_ADDRESSES];
-  size_t _probe_addresses_count;
-  // Probe results
-  ws_i2c_Probed _msg_probed;
-  struct FoundAddressesCtx {
+  // Buffers for a single Probe, see BeginProbe()
+  struct ProbeBuffers {
+    ws_i2c_AddressSpace spaces[MAX_PROBE_SPACES];
+    size_t spaces_count;
     uint32_t addresses[MAX_PROBE_ADDRESSES];
-    size_t count;
+    size_t addresses_count;
+    std::bitset<128> found[MAX_PROBE_SPACES]; // Found on each space
   };
-  FoundAddressesCtx _found_ctx[MAX_PROBE_SPACES];
+  ProbeBuffers *_probe = nullptr;
   // Probe nanopb callbacks
   static bool cbDecodeAddressSpace(pb_istream_t *stream,
                                    const pb_field_t *field, void **arg);

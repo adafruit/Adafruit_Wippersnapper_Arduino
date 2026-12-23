@@ -155,10 +155,8 @@ bool I2cHardware::begin() {
                 Number of addresses in the array.
     @param    result
                 Output AddressSpaceResult to populate.
-    @param    found_buf
-                Buffer to store found addresses (caller-owned).
-    @param    found_count
-                Output: number of addresses found.
+    @param    found
+                Output: the addresses found, bit N is address N.
     @returns  WS_I2C_PROBE_OK if the probe completed, a ws_i2c_probe_err_t
               error code otherwise.
 */
@@ -166,13 +164,12 @@ ws_i2c_probe_err_t
 I2cHardware::ProbeAddresses(ws_i2c_AddressSpace *address_space,
                             uint32_t *addresses, size_t addresses_count,
                             ws_i2c_AddressSpaceResult *result,
-                            uint32_t *found_buf, size_t *found_count) {
-  if (!result || !found_buf || !found_count)
+                            std::bitset<128> *found) {
+  if (!result || !found)
     return WS_I2C_PROBE_ERR_INVALID_ARGS;
 
-  *found_count = 0;
+  found->reset();
 
-  // found_buf holds, at most, MAX_I2C_ADDRESSES entries
   if (addresses_count > MAX_I2C_ADDRESSES) {
     return WS_I2C_PROBE_ERR_TOO_MANY_ADDRS;
   }
@@ -215,8 +212,7 @@ I2cHardware::ProbeAddresses(ws_i2c_AddressSpace *address_space,
     _bus->beginTransmission(addr);
     uint8_t rc = _bus->endTransmission();
     if (rc == 0) {
-      found_buf[*found_count] = addr;
-      (*found_count)++;
+      found->set(addr);
     }
   }
 
@@ -226,11 +222,13 @@ I2cHardware::ProbeAddresses(ws_i2c_AddressSpace *address_space,
   }
 
   // Print the addresses found on the bus
-  if (*found_count > 0) {
+  if (found->any()) {
     WS_DEBUG_PRINT("[i2c] Found devices at:");
-    for (size_t i = 0; i < *found_count; i++) {
+    for (size_t addr = 0; addr < found->size(); addr++) {
+      if (!found->test(addr))
+        continue;
       WS_DEBUG_PRINT(" 0x");
-      WS_DEBUG_PRINTHEX(found_buf[i]);
+      WS_DEBUG_PRINTHEX(addr);
     }
     WS_DEBUG_PRINTLN("");
   }
