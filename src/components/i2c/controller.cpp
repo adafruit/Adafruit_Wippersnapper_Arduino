@@ -34,10 +34,6 @@ struct I2cSensorFactoryEntry {
   FnCreateI2CSensorDriver create; ///< Driver constructor.
 };
 
-#if defined(ARDUINO_ARCH_ESP8266) && WS_DEBUG_HEAP
-static const char i2cHeapBeforeLabel[] PROGMEM = "I2C registry: before";
-static WsHeapCheckpoint i2cHeapBefore(i2cHeapBeforeLabel);
-#endif
 
 // Factory for creating a new I2C SENSOR drivers
 // NOTE: When you add a new SENSOR driver, make sure to add it to the factory!
@@ -527,10 +523,6 @@ static const I2cSensorFactoryEntry I2cFactorySensor[] PROGMEM = {
        return new drvVl6180x(i2c, addr, mux_channel, driver_name);
      }}}; ///< I2C driver factory
 
-#if defined(ARDUINO_ARCH_ESP8266) && WS_DEBUG_HEAP
-static const char i2cHeapAfterLabel[] PROGMEM = "I2C registry: after";
-static WsHeapCheckpoint i2cHeapAfter(i2cHeapAfterLabel);
-#endif
 
 /*!
     @brief  Creates an I2C driver by name

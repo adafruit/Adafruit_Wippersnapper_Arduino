@@ -58,7 +58,6 @@ wippersnapper::wippersnapper()
       _pixels_controller(nullptr), _pwm_controller(nullptr),
       _servo_controller(nullptr), _telemetry_controller(nullptr), _wdt(nullptr),
       _device_uidV2(nullptr), _mqtt_client_id(nullptr) {
-  WS_HEAP_LOG("wippersnapper ctor: body");
 }
 
 /*!
