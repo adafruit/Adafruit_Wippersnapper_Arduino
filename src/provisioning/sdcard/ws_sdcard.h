@@ -168,7 +168,7 @@ private:
   uint32_t _prv_heartbeat_interval_ms; ///< Previous heartbeat timestamp, in ms
   String _serialInput;                 ///< Serial input buffer
   const char *json_test_data;          ///< Json test data
-  const char *_log_filename;           ///< Path to the log file
+  const char *_log_filename = nullptr; ///< Path to the log file
   RTC_DS3231 *_rtc_ds3231 = nullptr;   ///< DS3231 RTC object
   RTC_DS1307 *_rtc_ds1307 = nullptr;   ///< DS1307 RTC object
   RTC_PCF8523 *_rtc_pcf8523 = nullptr; ///< PCF8523 RTC object

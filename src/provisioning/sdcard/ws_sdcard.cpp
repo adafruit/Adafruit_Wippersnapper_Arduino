@@ -107,8 +107,10 @@ void ws_sdcard::setPreviousHeartbeatIntervalMs(uint32_t timestamp) {
               The current battery percentage from the battery monitor.
 */
 void ws_sdcard::SetBatteryPercent(float percent) {
-  // Write an alert to the log once when transitioning to a "low battery state"
-  if (!_is_battery_low && percent < LOW_SD_WRITE_BATT_THRESH) {
+  // Write an alert to the log once when transitioning to a "low battery state".
+  // There is no log file unless the device is in offline mode.
+  if (is_mode_offline && !_is_battery_low &&
+      percent < LOW_SD_WRITE_BATT_THRESH) {
     JsonDocument doc;
     doc["timestamp"] = GetTimestamp();
     doc["alert"] = "Device battery is low (< 10% remaining), data will no "
