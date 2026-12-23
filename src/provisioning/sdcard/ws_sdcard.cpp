@@ -14,6 +14,8 @@
  */
 #include "ws_sdcard.h"
 
+#ifndef ARDUINO_ARCH_ESP8266
+
 /*!
     @brief  Gets a component's pin from its JSON object, preferring the "pin"
             key and falling back to the legacy "pinName" key.
@@ -1614,3 +1616,5 @@ void ws_sdcard::waitForSerialConfig() {
   WS_DEBUG_PRINTLN("[SD] JSON string received!");
 }
 #endif
+
+#endif // ARDUINO_ARCH_ESP8266

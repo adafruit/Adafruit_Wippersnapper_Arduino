@@ -44,6 +44,35 @@
 // forward decl.
 class wippersnapper;
 
+#ifdef ARDUINO_ARCH_ESP8266
+/*!
+    @brief  Stands in for the SD card class on the ESP8266, which does not have
+            the memory for offline mode.
+*/
+class ws_sdcard {
+public:
+  bool isSDCardInitialized() { return false; }
+  bool parseConfigFile() { return false; }
+  bool CreateNewLogFile() { return false; }
+  bool isModeOffline() { return false; }
+  uint32_t getHeartbeatIntervalMs() { return 0; }
+  uint32_t getPreviousHeartbeatIntervalMs() { return 0; }
+  void setPreviousHeartbeatIntervalMs(uint32_t) {}
+  void waitForSerialConfig() {}
+  template <typename Pin, typename Value>
+  bool LogGPIOSensorEventToSD(Pin, Value, ws_sensor_Type) {
+    return false;
+  }
+  bool LogDS18xSensorEventToSD(ws_ds18x20_Event *) { return false; }
+  bool LogI2cDeviceEvent(ws_i2c_Event *) { return false; }
+  bool LogTelemetryEventToSD(const char *, float, ws_sensor_Type) {
+    return false;
+  }
+  bool LogTelemetryEventToSD(const char *, float) { return false; }
+  bool LogTelemetryEventToSD(const char *, const char *) { return false; }
+  void SetBatteryPercent(float) {}
+};
+#else
 /*!
     @brief  Class that handles Wippersnapper's optional filesystem commands
                 and storage.
@@ -150,5 +179,6 @@ private:
   bool _has_sleep_config = false; ///< True if config.json held a sleep config
                                   ///< that ApplySleepConfig() must apply
 };
+#endif // ARDUINO_ARCH_ESP8266
 extern wippersnapper *Ws;
 #endif // WS_SDCARD_H
