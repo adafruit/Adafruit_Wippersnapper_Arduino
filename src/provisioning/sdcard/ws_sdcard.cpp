@@ -12,6 +12,7 @@
  * BSD license, all text here must be included in any redistribution.
  *
  */
+#ifndef ARDUINO_ARCH_ESP8266
 #include "ws_sdcard.h"
 
 /*!
@@ -1614,3 +1615,5 @@ void ws_sdcard::waitForSerialConfig() {
   WS_DEBUG_PRINTLN("[SD] JSON string received!");
 }
 #endif
+
+#endif // !ARDUINO_ARCH_ESP8266

@@ -47,6 +47,7 @@ public:
   void ResetFlags();
 
 private:
+  bool EnsureModel();
   bool BeginUartGPS(GPSHardware *gps_hw, ws_gps_Config *gps_config);
   GPSModel *_gps_model;                    ///< GPS model instance
   std::vector<GPSHardware *> _gps_drivers; ///< GPS hardware instances

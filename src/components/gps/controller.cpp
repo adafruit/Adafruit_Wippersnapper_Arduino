@@ -14,11 +14,31 @@
  *
  */
 #include "controller.h"
+#include <cstdlib>
+#include <new>
 
 /*!
  * @brief Constructor for GPSController.
  */
-GPSController::GPSController() { _gps_model = new GPSModel(); }
+GPSController::GPSController() : _gps_model(nullptr) {
+#ifndef ARDUINO_ARCH_ESP8266
+  EnsureModel();
+#endif
+  // ESP8266 reserves the model only when a GPS is actually configured.
+}
+
+bool GPSController::EnsureModel() {
+  if (!_gps_model) {
+    void *storage = malloc(sizeof(GPSModel));
+    if (!storage) {
+      WS_DEBUG_PRINTLN("[gps] ERROR: Not enough memory for GPS model");
+      return false;
+    }
+    // Run the constructor in the checked allocation; this does not allocate.
+    _gps_model = new (storage) GPSModel();
+  }
+  return true;
+}
 
 /*!
  * @brief Destructor for GPSController.
@@ -26,7 +46,8 @@ GPSController::GPSController() { _gps_model = new GPSModel(); }
 GPSController::~GPSController() {
   // Clean up model
   if (_gps_model) {
-    delete _gps_model;
+    _gps_model->~GPSModel();
+    free(_gps_model);
     _gps_model = nullptr;
   }
   // Clean up UART ports owned by GPS
@@ -169,6 +190,8 @@ bool GPSController::Handle_GpsDeviceRemove(ws_gps_Remove *msg) {
  */
 bool GPSController::AddGPS(TwoWire *wire, uint32_t i2c_addr,
                            ws_gps_Config *gps_config) {
+  if (!EnsureModel())
+    return false;
   GPSHardware *gps_hw = new GPSHardware();
 
   if (!gps_hw->SetInterface(wire)) {
@@ -203,6 +226,8 @@ bool GPSController::AddGPS(TwoWire *wire, uint32_t i2c_addr,
  * @return True if the GPS was added successfully, false otherwise.
  */
 bool GPSController::AddGPS(HardwareSerial *serial, ws_gps_Config *gps_config) {
+  if (!EnsureModel())
+    return false;
   GPSHardware *gps_hw = new GPSHardware();
 
   if (!gps_hw->SetInterface(serial)) {
@@ -222,6 +247,8 @@ bool GPSController::AddGPS(HardwareSerial *serial, ws_gps_Config *gps_config) {
  */
 bool GPSController::AddSoftwareSerialGPS(Stream *serial,
                                          ws_gps_Config *gps_config) {
+  if (!EnsureModel())
+    return false;
   GPSHardware *gps_hw = new GPSHardware();
 
   if (!gps_hw->SetSoftwareSerialInterface(serial)) {

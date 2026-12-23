@@ -305,7 +305,19 @@ void DS18X20Controller::update(bool force) {
     ws_ds18x20_Event *event_msg = _DS18X20_model->GetDS18x20EventMsg();
     pb_size_t event_count = event_msg->events_count;
 
-    if (!Ws->_sdCardV2->isModeOffline()) {
+#ifndef ARDUINO_ARCH_ESP8266
+    if (Ws->_sdCardV2->isModeOffline()) {
+      if (!Ws->_sdCardV2->LogDS18xSensorEventToSD(
+              _DS18X20_model->GetDS18x20EventMsg())) {
+        WS_DEBUG_PRINTLN(
+            "ERROR | DS18x20: Failed to log DS18x20 event to SD card");
+        temp_dsx_driver.did_read_send = false;
+        continue;
+      }
+      temp_dsx_driver.did_read_send = true;
+    } else
+#endif
+    {
       // Encode the Ds18x20Event message
       if (!_DS18X20_model->EncodeDs18x20Event()) {
         WS_DEBUG_PRINTLN(
@@ -323,15 +335,6 @@ void DS18X20Controller::update(bool force) {
         continue;
       }
       WS_DEBUG_PRINTLN("Published!");
-      temp_dsx_driver.did_read_send = true;
-    } else {
-      if (!Ws->_sdCardV2->LogDS18xSensorEventToSD(
-              _DS18X20_model->GetDS18x20EventMsg())) {
-        WS_DEBUG_PRINTLN(
-            "ERROR | DS18x20: Failed to log DS18x20 event to SD card");
-        temp_dsx_driver.did_read_send = false;
-        continue;
-      }
       temp_dsx_driver.did_read_send = true;
     }
 

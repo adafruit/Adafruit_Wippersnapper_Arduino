@@ -31,7 +31,9 @@ public:
   void parseSecrets();
   void fsHalt(String msg,
               ws_led_status_t status_state = WS_LED_STATUS_ERROR_RUNTIME);
+#ifndef ARDUINO_ARCH_ESP8266
   void GetSDCSPin();
+#endif
 };
 extern wippersnapper *Ws;
 #endif // WIPPERSNAPPER_LITTLEFS_H

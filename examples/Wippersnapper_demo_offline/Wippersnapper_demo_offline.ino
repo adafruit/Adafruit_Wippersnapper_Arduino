@@ -9,7 +9,9 @@
 // All text above must be included in any redistribution.
 
 #include "ws_platforms.h"
-#if defined(PICO_CYW43_SUPPORTED) || defined(ARDUINO_ARCH_ESP8266) || defined(USE_AIRLIFT) \
+#if defined(ARDUINO_ARCH_ESP8266)
+#error "Offline mode is not supported on ESP8266. Use Wippersnapper_demo."
+#elif defined(PICO_CYW43_SUPPORTED) || defined(USE_AIRLIFT) \
     || defined(ARDUINO_ARCH_ESP32) || defined(ESP_HOSTED) \
     || defined(ARDUINO_ADAFRUIT_FRUITJAM_RP2350)
 ws_adapter_wifi wipper;

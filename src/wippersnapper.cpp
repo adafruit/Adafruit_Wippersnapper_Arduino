@@ -57,7 +57,9 @@ wippersnapper::wippersnapper()
       _i2c_controller(nullptr), _uart_controller(nullptr),
       _pixels_controller(nullptr), _pwm_controller(nullptr),
       _servo_controller(nullptr), _telemetry_controller(nullptr), _wdt(nullptr),
-      _device_uidV2(nullptr), _mqtt_client_id(nullptr) {}
+      _device_uidV2(nullptr), _mqtt_client_id(nullptr) {
+  WS_HEAP_LOG("wippersnapper ctor: body");
+}
 
 /*!
     @brief    Registers this instance as the global Ws pointer and
@@ -70,6 +72,7 @@ void wippersnapper::_init() {
   if (Ws == this)
     return; // already initialized
   Ws = this;
+  WS_HEAP_LOG("controllers: before allocation");
 
   // Initialize WDT wrapper
   _wdt = new ws_wdt();
@@ -91,6 +94,7 @@ void wippersnapper::_init() {
   _servo_controller = new ServoController();
   _telemetry_controller = new TelemetryController();
   _components_controller = new ComponentsController();
+  WS_HEAP_LOG("controllers: after allocation");
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
   _sleep_controller = new SleepController();
 #endif
@@ -257,6 +261,7 @@ void wippersnapper::set_user_key() {
               configuration and Adafruit IO credentials.
 */
 void wippersnapper::provision() {
+  WS_HEAP_LOG("provision: enter from setup");
   // Tagged build line, early so a board that halts while provisioning still
   // reports it (may be missed on native USB; connect() prints it again)
   WS_DEBUG_PRINTLN("[ws:boot] build=" WS_VERSION WS_BUILD);
@@ -268,6 +273,7 @@ void wippersnapper::provision() {
 #endif
   // Publish the global Ws pointer and create the controllers
   _init();
+  WS_HEAP_LOG("provision: controllers ready");
 
   // Obtain device's MAC address
   getMacAddr();
@@ -282,6 +288,7 @@ void wippersnapper::provision() {
   _littleFSV2 = new WipperSnapper_LittleFS();
 #endif
 
+#ifndef ARDUINO_ARCH_ESP8266
 // Determine if app is in SDLogger mode
 #ifdef USE_TINYUSB
   _fileSystemV2->GetSDCSPin();
@@ -303,6 +310,8 @@ void wippersnapper::provision() {
     // SD card not initialized, so just continue with online-mode provisioning
   }
 
+#endif
+
 #ifdef USE_TINYUSB
   _fileSystemV2->parseSecrets();
 #elif defined(USE_LITTLEFS)
@@ -315,6 +324,7 @@ void wippersnapper::provision() {
   setStatusLEDBrightness(Ws->_configV2.status_pixel_brightness);
   // Set device's wireless credentials
   set_ssid_pass();
+  WS_HEAP_LOG("provision: secrets loaded");
 }
 
 /*!
@@ -577,6 +587,7 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   WS_DEBUG_PRINTLN("[mqtt] B2D decode ok");
 }
 
+#ifndef ARDUINO_ARCH_ESP8266
 /*!
     @brief    Decodes and parses a buffer containing configuration
               messages from the SD card.
@@ -602,6 +613,8 @@ void callDecodeB2D() {
     }
   }
 }
+
+#endif
 
 /*!
     @brief    Attempts to generate unique device identifier.
@@ -1231,6 +1244,7 @@ void wippersnapper::BlinkKATStatus() {
   }
 }
 
+#ifndef ARDUINO_ARCH_ESP8266
 /*!
     @brief  Blinks the status LED at a configurable interval for offline mode.
             Interval is parsed from config.json, defaults to 60 seconds.
@@ -1245,6 +1259,8 @@ void wippersnapper::blinkOfflineHeartbeat() {
     _sdCardV2->setPreviousHeartbeatIntervalMs(millis());
   }
 }
+
+#endif
 
 /*!
     @brief  Process incoming packets from the Adafruit IO MQTT broker for
@@ -1355,6 +1371,7 @@ void wippersnapper::connect() {
   WS_DEBUG_PRINT("Device UID: io-wipper-");
   WS_DEBUG_PRINTLNVAR(_device_uidV2);
 
+#ifndef ARDUINO_ARCH_ESP8266
   // If we are running in offline mode, we skip the network setup
   // and MQTT connection process and jump to the offline device config process
   // NOTE: After this, bail out of this function and run the app loop!!!
@@ -1399,6 +1416,8 @@ void wippersnapper::connect() {
     WS_DEBUG_PRINTLN("Running in online mode...");
   }
 
+#endif
+
   // Configures an Adafruit Arduino MQTT object
   WS_DEBUG_PRINTLN("Setting up MQTT client...");
   char *mqttClientId = generateMQTTClientID();
@@ -1408,6 +1427,7 @@ void wippersnapper::connect() {
   }
   uint32_t heapBefore = WS_FREE_HEAP();
   setupMQTTClient(mqttClientId);
+  WS_HEAP_LOG("connect: MQTT client allocated");
   uint32_t heapAfter = WS_FREE_HEAP();
   if (Ws->_mqttV2 == NULL) {
     WS_DEBUG_PRINTLN("[mqtt] ERROR: MQTT client not created");
@@ -1442,6 +1462,7 @@ void wippersnapper::connect() {
 
   // Connect to Network
   WS_DEBUG_PRINTLN("Running Network FSM...");
+  WS_HEAP_LOG("connect: before network");
 // Connect to wireless network and Adafruit IO's MQTT broker
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
   bool sleepMode = _sleep_controller && _sleep_controller->isSleepEnabled();
@@ -1451,8 +1472,10 @@ void wippersnapper::connect() {
 #endif
   Ws->_wdt->feed();
   WS_DEBUG_PRINTLN("Connected to Adafruit IO");
+  WS_HEAP_LOG("connect: network ready");
 
   checkin();
+  WS_HEAP_LOG("connect: checkin returned");
 
   // Flash green to indicate successful configuration, then off for runtime
   statusLEDFlashConnected();
@@ -1571,16 +1594,26 @@ void wippersnapper::run() {
 }
 
 void wippersnapper::loop() {
+#if defined(ARDUINO_ARCH_ESP8266) && WS_DEBUG_HEAP
+  static uint32_t last_heap_log = 0;
+  if ((uint32_t)(millis() - last_heap_log) >= 10000) {
+    last_heap_log = millis();
+    WS_HEAP_LOG("loop: periodic");
+  }
+#endif
   Ws->_wdt->feed();
-  if (!Ws->_sdCardV2->isModeOffline()) {
+#ifndef ARDUINO_ARCH_ESP8266
+  if (Ws->_sdCardV2->isModeOffline()) {
+    blinkOfflineHeartbeat();
+  } else
+#endif
+  {
     // Handle networking functions
     NetworkFSM();
     pingBrokerV2();
     // Process incoming packets from wippersnapper MQTT Broker, stopping at a
     // components.Add so update() applies it before later messages
     ProcessPackets();
-  } else {
-    blinkOfflineHeartbeat();
   }
 
   // Apply runtime component adds received outside the MQTT callback

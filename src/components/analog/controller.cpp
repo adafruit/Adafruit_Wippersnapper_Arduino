@@ -30,6 +30,7 @@ namespace {
             a failing handler.
 */
 bool reportPinError(const char *pin_name, const char *error_msg) {
+#ifndef ARDUINO_ARCH_ESP8266
   if (Ws->_sdCardV2->isModeOffline()) {
     WS_DEBUG_PRINT("[analog] ERROR on ");
     WS_DEBUG_PRINTVAR(pin_name);
@@ -37,6 +38,7 @@ bool reportPinError(const char *pin_name, const char *error_msg) {
     WS_DEBUG_PRINTLNVAR(error_msg);
     return false;
   }
+#endif
 
   Ws->error_handler->publishComponentError(pin_name, error_msg);
   return false;
@@ -315,9 +317,11 @@ bool AnalogController::EncodePublishPinEvent(AnalogHardware *pin) {
     snprintf(c_pin_name, sizeof(c_pin_name), "A%d", pin_num);
   }
 
+#ifndef ARDUINO_ARCH_ESP8266
   if (Ws->_sdCardV2->isModeOffline()) {
     return Ws->_sdCardV2->LogGPIOSensorEventToSD(c_pin_name, value, read_type);
   }
+#endif
 
   if (read_type == ws_sensor_Type_T_RAW) {
     if (!_analog_model->EncodeAnalogEventRaw(c_pin_name, value)) {

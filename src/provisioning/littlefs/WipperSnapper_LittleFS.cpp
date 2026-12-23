@@ -163,17 +163,14 @@ void WipperSnapper_LittleFS::fsHalt(String msg, ws_led_status_t status_state) {
   }
 }
 
+#ifndef ARDUINO_ARCH_ESP8266
 /*!
     @brief    Attempts to obtain the hardware's CS pin from the
               config.json file.
 */
 void WipperSnapper_LittleFS::GetSDCSPin() {
   // Attempt to open and deserialize the config.json file
-#if defined(ARDUINO_ESP8266_ADAFRUIT_HUZZAH)
-  File file_cfg = LittleFS.open("/config.json", "r");
-#else
   File file_cfg = LittleFS.open("/config.json");
-#endif
   if (!file_cfg)
     Ws->pin_sd_cs = 255;
 
@@ -188,5 +185,6 @@ void WipperSnapper_LittleFS::GetSDCSPin() {
   Ws->pin_sd_cs = exportedFromDevice["sd_cs_pin"] | 255;
   file_cfg.close();
 }
+#endif // !ARDUINO_ARCH_ESP8266
 
 #endif

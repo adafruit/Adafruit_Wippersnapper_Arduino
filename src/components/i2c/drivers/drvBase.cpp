@@ -14,6 +14,7 @@
  */
 #include "drvBase.h"
 #include "../model.h"
+#include "wippersnapper.h"
 
 /*!
     @brief  Pointer to a member function that sets a driver configuration value.

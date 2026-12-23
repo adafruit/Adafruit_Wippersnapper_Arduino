@@ -59,11 +59,15 @@ public:
           Wireless Network password
   */
   esp8266_wifi() : wippersnapper() {
+    WS_HEAP_LOG("wifi ctor: enter");
     _ssid = 0;
     _pass = 0;
     _wifi_client = new WiFiClient;
+    WS_HEAP_LOG("wifi ctor: client allocated");
     WiFi.persistent(false);
+    WS_HEAP_LOG("wifi ctor: before station mode");
     WiFi.mode(WIFI_STA);
+    WS_HEAP_LOG("wifi ctor: after station mode");
   }
 
   /*!
