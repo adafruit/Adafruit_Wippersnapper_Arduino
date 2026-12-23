@@ -432,14 +432,13 @@ bool handleCheckinResponse(pb_istream_t *stream) {
     @brief    Passes a BrokerToDevice message to the component it is for.
     @param    stream
               Incoming data stream from buffer.
-    @param    field
-              Protobuf message's tag type.
+    @param    tag
+              The payload's tag.
     @returns  True if decoded and executed successfully, False otherwise.
 */
-static bool dispatchBrokerToDevice(pb_istream_t *stream,
-                                   const pb_field_t *field) {
+static bool dispatchBrokerToDevice(pb_istream_t *stream, uint32_t tag) {
   // Pass to class' router based on tag type
-  switch (field->tag) {
+  switch (tag) {
   case ws_signal_BrokerToDevice_error_tag:
     return Ws->error_handler->Router(stream);
   case ws_signal_BrokerToDevice_checkin_tag:
@@ -481,46 +480,64 @@ static bool dispatchBrokerToDevice(pb_istream_t *stream,
 }
 
 /*!
-    @brief    nanopb callback for a BrokerToDevice payload. A request its
-              component turned down (e.g. a Write to an unknown display) was
-              still decoded fine, so only a stream error is reported to nanopb
-              as a failure. A rejection goes back through arg instead.
+    @brief    Decodes a BrokerToDevice message and passes its payload to the
+              component it is for. Each component decodes its own payload from
+              the stream, so this walks the envelope instead of decoding it to
+              a ws_signal_BrokerToDevice, which does not fit the ESP8266's stack
+              alongside the component's own decoding.
+              A request its component turned down (e.g. a Write to an unknown
+              display) was still decoded fine, so it is not a decoding error.
     @param    stream
               Incoming data stream from buffer.
-    @param    field
-              Protobuf message's tag type.
-    @param    arg
-              Points to an optional pb_size_t, set to the payload's tag if its
-              component rejected it.
-    @returns  False if the payload could not be decoded, True otherwise.
+    @param    rejected_tag
+              Set to the payload's tag if its component rejected it, otherwise
+              left unchanged.
+    @returns  False if the message could not be decoded, True otherwise.
 */
-bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
-                         void **arg) {
-  if (stream == nullptr || field == nullptr) {
-    WS_DEBUG_PRINTLN("ERROR: Null stream or field in routeBrokerToDevice");
-    return false;
-  }
+static bool decodeBrokerToDevice(pb_istream_t *stream, uint32_t *rejected_tag) {
+  pb_wire_type_t wire_type;
+  uint32_t tag;
+  bool eof = false;
+  while (pb_decode_tag(stream, &wire_type, &tag, &eof)) {
+    if (tag == 0)
+      PB_RETURN_ERROR(stream, "zero tag");
 
-  if (dispatchBrokerToDevice(stream, field))
-    return true;
-  // nanopb sets errmsg for every decoding error
-  if (stream->errmsg != nullptr)
-    return false;
-  if (arg != nullptr && *arg != nullptr)
-    *(pb_size_t *)*arg = field->tag;
-  // Skip what the component didn't read, or nanopb would decode it again
-  return pb_read(stream, nullptr, stream->bytes_left);
+    // Skip fields this firmware doesn't know, as nanopb does
+    pb_field_iter_t field;
+    if (!pb_field_iter_begin(&field, ws_signal_BrokerToDevice_fields,
+                             nullptr) ||
+        !pb_field_iter_find(&field, tag)) {
+      if (!pb_skip_field(stream, wire_type))
+        return false;
+      continue;
+    }
+    // Every payload is a submessage
+    if (wire_type != PB_WT_STRING)
+      PB_RETURN_ERROR(stream, "wrong wire type");
+
+    pb_istream_t payload;
+    if (!pb_make_string_substream(stream, &payload))
+      return false;
+    bool did_dispatch = dispatchBrokerToDevice(&payload, tag);
+    // nanopb sets errmsg for every decoding error
+    bool did_decode = did_dispatch || payload.errmsg == nullptr;
+    // Also skips what the component didn't read
+    if (!pb_close_string_substream(stream, &payload) || !did_decode)
+      return false;
+    if (!did_dispatch)
+      *rejected_tag = tag;
+  }
+  return eof;
 }
 
 /*!
-    @brief    Called when client receives a message published across the
-                Adafruit IO MQTT /ws-b2d/ "signal topic".
+    @brief    Decodes a BrokerToDevice message and passes it to its component.
     @param    data
-                Data (payload) from MQTT broker.
+              The data from the broker.
     @param    len
-                Length of data received from MQTT broker.
+              The length of the data received from the broker.
 */
-void cbBrokerToDevice(char *data, uint16_t len) {
+static void handleBrokerToDevice(char *data, uint16_t len) {
   WS_DEBUG_PRINTLN("=> New B2D message!");
   // Usable B2D payload capacity: the subscription buffer is allocated with
   // WS_MQTT_BUFFER_SZ bytes (checked in generateWSTopics()), one byte of which
@@ -552,16 +569,10 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   }
   WS_PRINTER.println();
 #endif
-  ws_signal_BrokerToDevice msg_signal = ws_signal_BrokerToDevice_init_default;
-
-  // Configure the payload callback
-  pb_size_t rejected_tag = 0;
-  msg_signal.cb_payload.funcs.decode = routeBrokerToDevice;
-  msg_signal.cb_payload.arg = &rejected_tag;
-
   // Decode message
+  uint32_t rejected_tag = 0;
   pb_istream_t istream = pb_istream_from_buffer((uint8_t *)data, len);
-  if (!pb_decode(&istream, ws_signal_BrokerToDevice_fields, &msg_signal)) {
+  if (!decodeBrokerToDevice(&istream, &rejected_tag)) {
     WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D decode failed (len=");
     WS_DEBUG_PRINTVAR((uint32_t)len);
     WS_DEBUG_PRINT("): ");
@@ -577,21 +588,69 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   WS_DEBUG_PRINTLN("[mqtt] B2D decode ok");
 }
 
+/// A BrokerToDevice message that arrived while another was being handled
+struct PendingBrokerToDevice {
+  PendingBrokerToDevice *next; ///< Next message, or nullptr
+  uint16_t len;                ///< Length of data, in bytes
+  char data[];                 ///< The message
+};
+
+/*!
+    @brief    Called when client receives a message published across the
+              Adafruit IO MQTT /ws-b2d/ "signal topic". Publishing waits for
+              the broker's reply, and new messages can arrive during that wait.
+              They are kept until the current message is finished, as handling
+              one inside another overflows the ESP8266's stack.
+    @param    data
+              Data (payload) from MQTT broker.
+    @param    len
+              Length of data received from MQTT broker.
+*/
+void cbBrokerToDevice(char *data, uint16_t len) {
+  static bool is_handling = false;
+  static PendingBrokerToDevice *first = nullptr;
+  static PendingBrokerToDevice **last = &first;
+
+  if (is_handling) {
+    PendingBrokerToDevice *pending =
+        (PendingBrokerToDevice *)malloc(sizeof(PendingBrokerToDevice) + len);
+    if (pending == nullptr) {
+      WS_DEBUG_PRINTLN("[mqtt] RX ERROR: Not enough memory to keep message!");
+      return;
+    }
+    pending->next = nullptr;
+    pending->len = len;
+    memcpy(pending->data, data, len);
+    *last = pending;
+    last = &pending->next;
+    return;
+  }
+
+  is_handling = true;
+  handleBrokerToDevice(data, len);
+  while (first != nullptr) {
+    Ws->_wdt->feed();
+    PendingBrokerToDevice *pending = first;
+    first = pending->next;
+    if (first == nullptr)
+      last = &first;
+    handleBrokerToDevice(pending->data, pending->len);
+    free(pending);
+  }
+  is_handling = false;
+}
+
 /*!
     @brief    Decodes and parses a buffer containing configuration
               messages from the SD card.
 */
 void callDecodeB2D() {
   for (size_t i = 0; i < Ws->_sharedConfigBuffers.size(); i++) {
-    ws_signal_BrokerToDevice msg_signal = ws_signal_BrokerToDevice_init_default;
-    // Configure the payload callback
-    pb_size_t rejected_tag = 0;
-    msg_signal.cb_payload.funcs.decode = routeBrokerToDevice;
-    msg_signal.cb_payload.arg = &rejected_tag;
+    uint32_t rejected_tag = 0;
     const std::vector<uint8_t> &buffer = Ws->_sharedConfigBuffers[i];
     pb_istream_t istream = pb_istream_from_buffer(buffer.data(), buffer.size());
     // Decode the message
-    if (!pb_decode(&istream, ws_signal_BrokerToDevice_fields, &msg_signal)) {
+    if (!decodeBrokerToDevice(&istream, &rejected_tag)) {
       WS_DEBUG_PRINTLN("ERROR: Unable to decode BrokerToDevice message!");
       continue; // Skip this message and move on!
     }
@@ -1033,6 +1092,60 @@ static void printD2bTag(pb_size_t tag) {
 }
 
 /*!
+    @brief    Gets the message descriptor of a DeviceToBroker payload.
+    @param    which_payload
+              The DeviceToBroker payload type.
+    @returns  The payload's message descriptor, or nullptr if the payload type
+              is invalid.
+*/
+static const pb_msgdesc_t *getD2bFields(pb_size_t which_payload) {
+  switch (which_payload) {
+  case ws_signal_DeviceToBroker_error_tag:
+    return ws_error_D2B_fields;
+  case ws_signal_DeviceToBroker_checkin_tag:
+    return ws_checkin_D2B_fields;
+  case ws_signal_DeviceToBroker_digital_tag:
+    return ws_digital_D2B_fields;
+  case ws_signal_DeviceToBroker_analog_tag:
+    return ws_analog_D2B_fields;
+  case ws_signal_DeviceToBroker_ds18x20_tag:
+    return ws_ds18x20_D2B_fields;
+  case ws_signal_DeviceToBroker_uart_tag:
+    return ws_uart_D2B_fields;
+  case ws_signal_DeviceToBroker_i2c_tag:
+    return ws_i2c_D2B_fields;
+  case ws_signal_DeviceToBroker_gps_tag:
+    return ws_gps_D2B_fields;
+  case ws_signal_DeviceToBroker_telemetry_tag:
+    return ws_telemetry_D2B_fields;
+  case ws_signal_DeviceToBroker_sleep_tag:
+    return ws_sleep_D2B_fields;
+  default:
+    return nullptr;
+  }
+}
+
+/*!
+    @brief    Encodes a DeviceToBroker message straight from its payload. This
+              avoids allocating a ws_signal_DeviceToBroker to copy it to.
+    @param    stream
+              The stream to encode to.
+    @param    which_payload
+              The DeviceToBroker payload type.
+    @param    fields
+              The payload's message descriptor.
+    @param    payload
+              The payload to encode.
+    @returns  True if encoded successfully, False otherwise.
+*/
+static bool encodeDeviceToBroker(pb_ostream_t *stream, pb_size_t which_payload,
+                                 const pb_msgdesc_t *fields,
+                                 const void *payload) {
+  return pb_encode_tag(stream, PB_WT_STRING, which_payload) &&
+         pb_encode_submessage(stream, fields, payload);
+}
+
+/*!
     @brief    Wraps and publishes a DeviceToBroker signal message
                 to Adafruit IO.
     @param    which_payload
@@ -1052,82 +1165,21 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
     return false;
   }
 
-  // Alloc memory on heap for the DeviceToBroker message
-  ws_signal_DeviceToBroker *msg =
-      (ws_signal_DeviceToBroker *)malloc(sizeof(ws_signal_DeviceToBroker));
-  if (msg == NULL) {
-    WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B msg alloc failed size=");
-    WS_DEBUG_PRINTVAR((uint32_t)sizeof(ws_signal_DeviceToBroker));
-    printD2bTag(which_payload);
-    return false;
-  }
-
-  // Initialize DeviceToBroker message
-  // NOTE: memset only - do not re-add `*msg =
-  // ws_signal_DeviceToBroker_init_zero;` ESP8266's GCC rejects braced-list
-  // re-assignment now that the initializer contains string-literal char-array
-  // members (the i2c/uart pin name fields). memset is bit-identical to
-  // init_zero for this all-static struct.
-  memset(msg, 0, sizeof(ws_signal_DeviceToBroker));
-
-  // Fill generic signal payload with the payload from the args.
-  switch (which_payload) {
-  case ws_signal_DeviceToBroker_error_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_error_tag;
-    msg->payload.error = *(ws_error_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_checkin_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_checkin_tag;
-    msg->payload.checkin = *(ws_checkin_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_digital_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_digital_tag;
-    msg->payload.digital = *(ws_digital_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_analog_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_analog_tag;
-    msg->payload.analog = *(ws_analog_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_ds18x20_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_ds18x20_tag;
-    msg->payload.ds18x20 = *(ws_ds18x20_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_uart_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_uart_tag;
-    msg->payload.uart = *(ws_uart_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_i2c_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_i2c_tag;
-    msg->payload.i2c = *(ws_i2c_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_gps_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_gps_tag;
-    msg->payload.gps = *(ws_gps_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_telemetry_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_telemetry_tag;
-    msg->payload.telemetry = *(ws_telemetry_D2B *)payload;
-    break;
-  case ws_signal_DeviceToBroker_sleep_tag:
-    msg->which_payload = ws_signal_DeviceToBroker_sleep_tag;
-    msg->payload.sleep = *(ws_sleep_D2B *)payload;
-    break;
-  default:
+  const pb_msgdesc_t *fields = getD2bFields(which_payload);
+  if (fields == nullptr) {
     WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B invalid payload tag");
     printD2bTag(which_payload);
-    free(msg);
     return false;
   }
 
   // Get the encoded size of the signal message
-  size_t szMessageBuf;
-  if (!pb_get_encoded_size(&szMessageBuf, ws_signal_DeviceToBroker_fields,
-                           msg)) {
+  pb_ostream_t sizing = PB_OSTREAM_SIZING;
+  if (!encodeDeviceToBroker(&sizing, which_payload, fields, payload)) {
     WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B encoded size failed");
     printD2bTag(which_payload);
-    free(msg);
     return false;
   }
+  size_t szMessageBuf = sizing.bytes_written;
 
   // Refuse messages that will not fit in the MQTT packet buffer, rather than
   // letting Adafruit_MQTT::publishPacket() send them truncated. This runs
@@ -1146,20 +1198,19 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
       WS_DEBUG_PRINTVAR((uint32_t)0);
     }
     printD2bTag(which_payload);
-    free(msg);
     return false;
   }
 
   // Size the message buffer to fit the encoded d2b message
   uint8_t msgBuf[szMessageBuf];
-  // Encode the signal message into the buffer. ws_pb_encode() prints the
-  // nanopb error string itself on failure.
+  // Encode the signal message into the buffer
   pb_ostream_t stream = pb_ostream_from_buffer(msgBuf, szMessageBuf);
-  if (!ws_pb_encode(&stream, ws_signal_DeviceToBroker_fields, msg)) {
+  if (!encodeDeviceToBroker(&stream, which_payload, fields, payload)) {
+    WS_DEBUG_PRINT("Protobuf encode error: ");
+    WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&stream));
     WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B encode failed size=");
     WS_DEBUG_PRINTVAR((uint32_t)szMessageBuf);
     printD2bTag(which_payload);
-    free(msg);
     return false;
   }
 
@@ -1181,7 +1232,6 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
     WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B publish failed size=");
     WS_DEBUG_PRINTVAR((uint32_t)szMessageBuf);
     printD2bTag(which_payload);
-    free(msg);
     return false;
   }
 
@@ -1190,8 +1240,6 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
   WS_DEBUG_PRINTVAR((uint32_t)which_payload);
   WS_DEBUG_PRINT(" size=");
   WS_DEBUG_PRINTLNVAR((uint32_t)szMessageBuf);
-  // Free the allocated message's memory
-  free(msg);
   return true;
 }
 
