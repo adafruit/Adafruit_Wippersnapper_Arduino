@@ -928,7 +928,10 @@ bool ws_sdcard::parseConfigFile() {
   // Parse configuration data
 #ifndef OFFLINE_MODE_DEBUG
   WS_DEBUG_PRINTLN("[SD] Parsing config.json...");
-  doc = Ws->_config_doc;
+  // Consume the boot-time handoff without allocating a second JSON tree.
+  swap(doc, Ws->_config_doc);
+  if (doc.isNull())
+    return false;
 #else
   // Use test data rather than data from the filesystem
   if (!_use_test_data) {

@@ -15,23 +15,20 @@
 #ifndef WIPPERSNAPPER_LITTLEFS_V2_H
 #define WIPPERSNAPPER_LITTLEFS_V2_H
 
-#include "wippersnapper.h"
+#include "../provisioning.h"
 #include <LittleFS.h>
-
-// forward decl.
-class wippersnapper;
 
 /*!
     @brief  Class that handles WipperSnapper's LittleFS filesystem.
 */
-class WipperSnapper_LittleFS {
+class WipperSnapper_LittleFS : public Provisioning {
 public:
   WipperSnapper_LittleFS();
-  ~WipperSnapper_LittleFS();
-  void parseSecrets();
-  void fsHalt(String msg,
-              ws_led_status_t status_state = WS_LED_STATUS_ERROR_RUNTIME);
-  void GetSDCSPin();
+  ~WipperSnapper_LittleFS() override;
+  void finishProvisioning(ProvisioningError error);
+
+protected:
+  ProvisioningError readJson(const char *path, JsonDocument &doc) override;
+  void reportWarning(const String &message) override;
 };
-extern wippersnapper *Ws;
 #endif // WIPPERSNAPPER_LITTLEFS_H

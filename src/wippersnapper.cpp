@@ -31,6 +31,7 @@
  *
  */
 
+#include "provisioning/provisioning.h"
 #include "wippersnapper.h"
 
 // Build metadata from generate_ws_version.py (CI / PlatformIO); kept out of
@@ -275,42 +276,44 @@ void wippersnapper::provision() {
   // Initialize the status LED for signaling FS errors
   initStatusLED();
 
+  { // Keep the LittleFS mount scoped to provisioning.
 // Initialize the filesystem
 #ifdef USE_TINYUSB
-  _fileSystemV2 = new Wippersnapper_FS();
+    _fileSystemV2 = new WipperSnapper_TinyUSB();
+    WipperSnapper_TinyUSB &provisioning = *_fileSystemV2;
 #elif defined(USE_LITTLEFS)
-  _littleFSV2 = new WipperSnapper_LittleFS();
+    WipperSnapper_LittleFS provisioning;
 #endif
 
 // Determine if app is in SDLogger mode
-#ifdef USE_TINYUSB
-  _fileSystemV2->GetSDCSPin();
-#elif defined(USE_LITTLEFS)
-  _littleFSV2->GetSDCSPin();
+#if defined(USE_TINYUSB) || defined(USE_LITTLEFS)
+    provisioning.getSdCsPinFromConfigFile();
 #elif defined(OFFLINE_MODE_WOKWI)
-  WS_DEBUG_PRINTLN("Wokwi offline mode detected, setting SD CS pin to 15");
-  Ws->pin_sd_cs = 15;
+    WS_DEBUG_PRINTLN("Wokwi offline mode detected, setting SD CS pin to 15");
+    Ws->pin_sd_cs = 15;
 #endif
-  Ws->_sdCardV2 = new ws_sdcard();
-  if (Ws->_sdCardV2->isSDCardInitialized()) {
-    return; // SD card initialized, cede control back to loop()
-  } else {
+    Ws->_sdCardV2 = new ws_sdcard();
+    if (Ws->_sdCardV2->isSDCardInitialized()) {
+      return; // SD card initialized, cede control back to loop()
+    } else {
+      Ws->_config_doc.clear();
 #ifdef BUILD_OFFLINE_ONLY
-    haltErrorV2("SD initialization failed.\nDo not reformat the card!\nIs the "
-                "card correctly inserted?\nIs there a wiring/soldering "
-                "problem\nIs the config.json file malformed?");
+      haltErrorV2(
+          "SD initialization failed.\nDo not reformat the card!\nIs the "
+          "card correctly inserted?\nIs there a wiring/soldering "
+          "problem\nIs the config.json file malformed?");
 #endif
-    // SD card not initialized, so just continue with online-mode provisioning
-  }
+      // SD card not initialized, so just continue with online-mode provisioning
+    }
 
-#ifdef USE_TINYUSB
-  _fileSystemV2->parseSecrets();
-#elif defined(USE_LITTLEFS)
-  _littleFSV2->parseSecrets();
+#if defined(USE_TINYUSB) || defined(USE_LITTLEFS)
+    ProvisioningError error = provisioning.parseSecretsFile();
+    provisioning.finishProvisioning(error);
 #else
-  check_valid_ssid(); // non-fs-backed, sets global credentials within network
-                      // iface
+    check_valid_ssid(); // non-fs-backed, sets global credentials within network
+                        // iface
 #endif
+  } // Unmount the local LittleFS instance; TinyUSB remains available at runtime.
   // Set the status pixel's brightness
   setStatusLEDBrightness(Ws->_configV2.status_pixel_brightness);
   // Set device's wireless credentials
