@@ -437,10 +437,9 @@ bool handleCheckinResponse(pb_istream_t *stream) {
               Protobuf message's tag type.
     @returns  True if decoded and executed successfully, False otherwise.
 */
-static bool dispatchBrokerToDevice(pb_istream_t *stream,
-                                   const pb_field_t *field) {
+static bool dispatchBrokerPayload(pb_istream_t *stream, pb_size_t tag) {
   // Pass to class' router based on tag type
-  switch (field->tag) {
+  switch (tag) {
   case ws_signal_BrokerToDevice_error_tag:
     return Ws->error_handler->Router(stream);
   case ws_signal_BrokerToDevice_checkin_tag:
@@ -502,7 +501,7 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
     return false;
   }
 
-  if (dispatchBrokerToDevice(stream, field))
+  if (dispatchBrokerPayload(stream, field->tag))
     return true;
   // nanopb sets errmsg for every decoding error
   if (stream->errmsg != nullptr)
@@ -511,6 +510,33 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
     *(pb_size_t *)*arg = field->tag;
   // Skip what the component didn't read, or nanopb would decode it again
   return pb_read(stream, nullptr, stream->bytes_left);
+}
+
+// Borrowed view into the MQTT subscription buffer; dispatched synchronously
+// before cbBrokerToDevice returns. No decoded-envelope pointers escape.
+struct BrokerPayloadView {
+  pb_istream_t stream;
+  pb_size_t tag = 0;
+};
+
+static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
+                              void **arg) {
+  auto *payload = static_cast<BrokerPayloadView *>(*arg);
+  payload->stream = *stream;
+  payload->tag = field->tag;
+  // Consume this submessage without executing its component. For repeated
+  // oneof fields, retain the last payload, matching protobuf oneof semantics.
+  return pb_read(stream, nullptr, stream->bytes_left);
+}
+
+// Must return before component dispatch: the large envelope belongs only to
+// this frame, not to the nested component decode/scan/publish call chain.
+static bool __attribute__((noinline))
+decodeBrokerPayload(pb_istream_t *stream, BrokerPayloadView *payload) {
+  ws_signal_BrokerToDevice envelope = ws_signal_BrokerToDevice_init_default;
+  envelope.cb_payload.funcs.decode = saveBrokerPayload;
+  envelope.cb_payload.arg = payload;
+  return pb_decode(stream, ws_signal_BrokerToDevice_fields, &envelope);
 }
 
 /*!
@@ -553,25 +579,26 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   }
   WS_PRINTER.println();
 #endif
-  ws_signal_BrokerToDevice msg_signal = ws_signal_BrokerToDevice_init_default;
-
-  // Configure the payload callback
-  pb_size_t rejected_tag = 0;
-  msg_signal.cb_payload.funcs.decode = routeBrokerToDevice;
-  msg_signal.cb_payload.arg = &rejected_tag;
+  BrokerPayloadView payload{};
 
   // Decode message
   pb_istream_t istream = pb_istream_from_buffer((uint8_t *)data, len);
-  if (!pb_decode(&istream, ws_signal_BrokerToDevice_fields, &msg_signal)) {
+  if (!decodeBrokerPayload(&istream, &payload)) {
     WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D decode failed (len=");
     WS_DEBUG_PRINTVAR((uint32_t)len);
     WS_DEBUG_PRINT("): ");
     WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&istream));
     return;
   }
-  if (rejected_tag != 0) {
+  if (payload.tag != 0 &&
+      !dispatchBrokerPayload(&payload.stream, payload.tag)) {
+    if (payload.stream.errmsg != nullptr) {
+      WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D payload decode failed: ");
+      WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&payload.stream));
+      return;
+    }
     WS_DEBUG_PRINT("[mqtt] B2D decode ok, request failed (tag=");
-    WS_DEBUG_PRINTVAR(rejected_tag);
+    WS_DEBUG_PRINTVAR(payload.tag);
     WS_DEBUG_PRINTLN(")");
     return;
   }

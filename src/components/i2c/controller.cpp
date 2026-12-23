@@ -644,38 +644,15 @@ bool I2cController::Router(pb_istream_t *stream) {
     // already consumed the stream.
     res = Handle_Probe(&saved_stream);
     break;
-  case ws_i2c_B2D_add_tag: {
-    // Decode the Add as a standalone submessage so the settings-map decode
-    // callback survives — nanopb zeroes the oneof member, wiping callbacks
-    // pre-set on b2d.payload.add (same issue fixed in Handle_Probe).
-    ws_i2c_Add add = ws_i2c_Add_init_zero;
-    _i2c_model->SetupAddDecodeCallbacks(&add);
-    if (!ws_pb_decode_oneof_submsg(&saved_stream, ws_i2c_B2D_add_tag,
-                                   ws_i2c_Add_fields, &add)) {
-      Ws->error_handler->publishComponentError(
-          add.descriptor, "Failed to decode I2C add message settings!");
-      return false;
-    }
-    res = Handle_Add(&add);
+  case ws_i2c_B2D_add_tag:
+    res = DecodeAndHandleAdd(&saved_stream);
     break;
-  }
   case ws_i2c_B2D_remove_tag:
     res = Handle_Remove(&b2d.payload.remove);
     break;
-  case ws_i2c_B2D_modify_tag: {
-    // Decode the Modify as a standalone message so the callbacks on the nested
-    // Add's settings map survive (same reason as the Add case above).
-    ws_i2c_Modify modify = ws_i2c_Modify_init_zero;
-    _i2c_model->SetupAddDecodeCallbacks(&modify.add);
-    if (!ws_pb_decode_oneof_submsg(&saved_stream, ws_i2c_B2D_modify_tag,
-                                   ws_i2c_Modify_fields, &modify)) {
-      Ws->error_handler->publishComponentError(
-          modify.add.descriptor, "Failed to decode I2C modify message!");
-      return false;
-    }
-    res = Handle_Modify(&modify);
+  case ws_i2c_B2D_modify_tag:
+    res = DecodeAndHandleModify(&saved_stream);
     break;
-  }
   default:
     WS_DEBUG_PRINTLN("[i2c] WARNING: Unsupported I2C payload");
     res = false;
@@ -683,6 +660,35 @@ bool I2cController::Router(pb_istream_t *stream) {
   }
 
   return res;
+}
+
+// Keep these frames separate: inlining their message locals into Router would
+// reserve stack for Add/Modify even when routing a Probe on ESP8266.
+bool __attribute__((noinline))
+I2cController::DecodeAndHandleAdd(pb_istream_t *stream) {
+  // Decode standalone so nanopb's oneof initialization cannot clear callbacks.
+  ws_i2c_Add add = ws_i2c_Add_init_zero;
+  _i2c_model->SetupAddDecodeCallbacks(&add);
+  if (!ws_pb_decode_oneof_submsg(stream, ws_i2c_B2D_add_tag,
+                                ws_i2c_Add_fields, &add)) {
+    Ws->error_handler->publishComponentError(
+        add.descriptor, "Failed to decode I2C add message settings!");
+    return false;
+  }
+  return Handle_Add(&add);
+}
+
+bool I2cController::DecodeAndHandleModify(pb_istream_t *stream) {
+  // The nested Add settings use the same standalone decoding as an Add request.
+  ws_i2c_Modify modify = ws_i2c_Modify_init_zero;
+  _i2c_model->SetupAddDecodeCallbacks(&modify.add);
+  if (!ws_pb_decode_oneof_submsg(stream, ws_i2c_B2D_modify_tag,
+                                ws_i2c_Modify_fields, &modify)) {
+    Ws->error_handler->publishComponentError(
+        modify.add.descriptor, "Failed to decode I2C modify message!");
+    return false;
+  }
+  return Handle_Modify(&modify);
 }
 
 /*!

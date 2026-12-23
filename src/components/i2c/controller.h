@@ -134,6 +134,8 @@ public:
   TwoWire *GetI2cBusByIndex(size_t index);
 
 private:
+  bool DecodeAndHandleAdd(pb_istream_t *stream);
+  bool DecodeAndHandleModify(pb_istream_t *stream);
   I2cHardware *findOrCreateBus(const char *pin_scl, const char *pin_sda);
   bool IsBusStatusOK(I2cHardware *bus);
   void BackoffDriverRead(drvBase *drv, const char *reason);
