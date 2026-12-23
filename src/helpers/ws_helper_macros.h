@@ -71,22 +71,6 @@
 #define WS_FREE_HEAP() ((uint32_t)0) ///< Free heap unsupported on this arch
 #endif
 
-// Optional runtime heap checkpoints, using the existing debug output and
-// architecture-specific free-heap accessor. Call only after Serial.begin().
-#ifndef WS_DEBUG_HEAP
-#define WS_DEBUG_HEAP 0
-#endif
-
-#if WS_DEBUG_HEAP
-#define WS_HEAP_LOG(stage)                                                     \
-  do {                                                                         \
-    WS_DEBUG_PRINT("[heap] " stage " free=");                                   \
-    WS_DEBUG_PRINTLNVAR(WS_FREE_HEAP());                                         \
-  } while (0)
-#else
-#define WS_HEAP_LOG(stage) do { } while (0)
-#endif
-
 #define WS_DELAY_WITH_WDT(timeout)                                             \
   {                                                                            \
     unsigned long start = millis();                                            \

@@ -71,7 +71,6 @@ void wippersnapper::_init() {
   if (Ws == this)
     return; // already initialized
   Ws = this;
-  WS_HEAP_LOG("controllers: before allocation");
 
   // Initialize WDT wrapper
   _wdt = new ws_wdt();
@@ -93,7 +92,6 @@ void wippersnapper::_init() {
   _servo_controller = new ServoController();
   _telemetry_controller = new TelemetryController();
   _components_controller = new ComponentsController();
-  WS_HEAP_LOG("controllers: after allocation");
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
   _sleep_controller = new SleepController();
 #endif
@@ -260,7 +258,6 @@ void wippersnapper::set_user_key() {
               configuration and Adafruit IO credentials.
 */
 void wippersnapper::provision() {
-  WS_HEAP_LOG("provision: enter from setup");
   // Tagged build line, early so a board that halts while provisioning still
   // reports it (may be missed on native USB; connect() prints it again)
   WS_DEBUG_PRINTLN("[ws:boot] build=" WS_VERSION WS_BUILD);
@@ -272,7 +269,6 @@ void wippersnapper::provision() {
 #endif
   // Publish the global Ws pointer and create the controllers
   _init();
-  WS_HEAP_LOG("provision: controllers ready");
 
   // Obtain device's MAC address
   getMacAddr();
@@ -320,7 +316,6 @@ void wippersnapper::provision() {
   setStatusLEDBrightness(Ws->_configV2.status_pixel_brightness);
   // Set device's wireless credentials
   set_ssid_pass();
-  WS_HEAP_LOG("provision: secrets loaded");
 }
 
 /*!
@@ -1414,7 +1409,6 @@ void wippersnapper::connect() {
   }
   uint32_t heapBefore = WS_FREE_HEAP();
   setupMQTTClient(mqttClientId);
-  WS_HEAP_LOG("connect: MQTT client allocated");
   uint32_t heapAfter = WS_FREE_HEAP();
   if (Ws->_mqttV2 == NULL) {
     WS_DEBUG_PRINTLN("[mqtt] ERROR: MQTT client not created");
@@ -1449,7 +1443,6 @@ void wippersnapper::connect() {
 
   // Connect to Network
   WS_DEBUG_PRINTLN("Running Network FSM...");
-  WS_HEAP_LOG("connect: before network");
 // Connect to wireless network and Adafruit IO's MQTT broker
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
   bool sleepMode = _sleep_controller && _sleep_controller->isSleepEnabled();
@@ -1459,10 +1452,8 @@ void wippersnapper::connect() {
 #endif
   Ws->_wdt->feed();
   WS_DEBUG_PRINTLN("Connected to Adafruit IO");
-  WS_HEAP_LOG("connect: network ready");
 
   checkin();
-  WS_HEAP_LOG("connect: checkin returned");
 
   // Flash green to indicate successful configuration, then off for runtime
   statusLEDFlashConnected();
@@ -1581,13 +1572,6 @@ void wippersnapper::run() {
 }
 
 void wippersnapper::loop() {
-#if defined(ARDUINO_ARCH_ESP8266) && WS_DEBUG_HEAP
-  static uint32_t last_heap_log = 0;
-  if ((uint32_t)(millis() - last_heap_log) >= 10000) {
-    last_heap_log = millis();
-    WS_HEAP_LOG("loop: periodic");
-  }
-#endif
   Ws->_wdt->feed();
   if (!Ws->_sdCardV2->isModeOffline()) {
     // Handle networking functions
