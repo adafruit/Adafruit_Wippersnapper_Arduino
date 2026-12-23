@@ -279,8 +279,8 @@ void wippersnapper::provision() {
   { // Keep the LittleFS mount scoped to provisioning.
 // Initialize the filesystem
 #ifdef USE_TINYUSB
-    _fileSystemV2 = new Wippersnapper_FS();
-    Wippersnapper_FS &provisioning = *_fileSystemV2;
+    _fileSystemV2 = new WipperSnapper_TinyUSB();
+    WipperSnapper_TinyUSB &provisioning = *_fileSystemV2;
 #elif defined(USE_LITTLEFS)
     WipperSnapper_LittleFS provisioning;
 #endif
@@ -308,7 +308,7 @@ void wippersnapper::provision() {
 
 #if defined(USE_TINYUSB) || defined(USE_LITTLEFS)
     ProvisioningError error = provisioning.parseSecretsFile();
-    provisioning.handleProvisioningResult(error);
+    provisioning.finishProvisioning(error);
 #else
     check_valid_ssid(); // non-fs-backed, sets global credentials within network
                         // iface

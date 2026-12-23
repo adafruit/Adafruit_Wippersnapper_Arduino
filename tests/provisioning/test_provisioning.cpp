@@ -250,7 +250,7 @@ int main() {
     reset();
     auto good = f.parseSecretsFile();
     reset();
-    adapter.handleProvisioningResult(good);
+    adapter.finishProvisioning(good);
     assert(serialLines.empty() && delays.empty());
     fsState.readable = true;
     fsState.contents = badCredentials.input;
@@ -267,7 +267,7 @@ int main() {
     assert(diagnostics[1].find("WARNING: network_country") == 0);
     size_t beforeHalt = serialLines.size();
     try {
-      adapter.handleProvisioningResult(error);
+      adapter.finishProvisioning(error);
       assert(false);
     } catch (Halt &) {
     }

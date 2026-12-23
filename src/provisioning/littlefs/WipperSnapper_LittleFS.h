@@ -25,7 +25,7 @@ class WipperSnapper_LittleFS : public Provisioning {
 public:
   WipperSnapper_LittleFS();
   ~WipperSnapper_LittleFS() override;
-  void handleProvisioningResult(ProvisioningError error);
+  void finishProvisioning(ProvisioningError error);
 
 protected:
   ProvisioningError readJson(const char *path, JsonDocument &doc) override;

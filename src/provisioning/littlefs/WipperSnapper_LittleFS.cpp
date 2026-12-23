@@ -29,22 +29,49 @@
 
 #include "../provisioning.h"
 
+/*!
+    @brief    Constructor for WipperSnapper_LittleFS class.
+              Initializes the LittleFS filesystem.
+*/
 WipperSnapper_LittleFS::WipperSnapper_LittleFS() {
   if (!LittleFS.begin())
     haltWithSerialError("Failure initializing LittleFS!");
 }
+
+/*!
+    @brief    Destructor for WipperSnapper_LittleFS class.
+              Deinitializes the LittleFS filesystem.
+*/
 WipperSnapper_LittleFS::~WipperSnapper_LittleFS() { LittleFS.end(); }
 
-void WipperSnapper_LittleFS::handleProvisioningResult(
+/*!
+    @brief    Handles the completion of the provisioning process.
+    @param    error
+                The provisioning error code.
+*/
+void WipperSnapper_LittleFS::finishProvisioning(
     ProvisioningError error) {
   if (error != ProvisioningError::None)
     haltWithSerialError(provisioningErrorMessage(error));
 }
 
+/*!
+    @brief    Reports a non-fatal warning during provisioning.
+    @param    message
+                Warning message to print to serial console.
+*/
 void WipperSnapper_LittleFS::reportWarning(const String &message) {
   warnViaSerial(message);
 }
 
+/*!
+    @brief    Reads a JSON file from the LittleFS filesystem.
+    @param    path
+                Path to the JSON file.
+    @param    doc
+                JsonDocument to populate with the file's contents.
+    @returns  ProvisioningError indicating success or type of failure.
+*/
 ProvisioningError WipperSnapper_LittleFS::readJson(const char *path,
                                                 JsonDocument &doc) {
   doc.clear();

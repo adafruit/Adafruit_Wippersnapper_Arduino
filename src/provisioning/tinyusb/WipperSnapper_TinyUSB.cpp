@@ -1,5 +1,5 @@
 /*!
- * @file Wippersnapper_FS.cpp
+ * @file WipperSnapper_TinyUSB.cpp
  *
  * Wippersnapper TinyUSB Filesystem Driver
  *
@@ -37,7 +37,7 @@
     defined(ARDUINO_ADAFRUIT_FRUITJAM_RP2350) ||                               \
     defined(ARDUINO_ADAFRUIT_FEATHER_RP2040) ||                                \
     defined(ARDUINO_XIAO_ESP32S3) || defined(ARDUINO_ARCH_RP2040)
-#include "Wippersnapper_FS.h"
+#include "WipperSnapper_TinyUSB.h"
 #include "../provisioning.h"
 // Build metadata from generate_ws_version.py, see wippersnapper.cpp
 #if defined(__has_include)
@@ -113,7 +113,7 @@ FRESULT format_fs_fat12(void) {
 /*!
     @brief    Initializes USB-MSC and the QSPI flash filesystem.
 */
-Wippersnapper_FS::Wippersnapper_FS() {
+WipperSnapper_TinyUSB::WipperSnapper_TinyUSB() {
   // Detach USB device during init.
   TinyUSBDevice.detach();
   // Wait for detach
@@ -166,7 +166,7 @@ Wippersnapper_FS::Wippersnapper_FS() {
 /*!
     @brief    Filesystem destructor
 */
-Wippersnapper_FS::~Wippersnapper_FS() {
+WipperSnapper_TinyUSB::~WipperSnapper_TinyUSB() {
   // Unmount filesystem
   wipperFatFs_v2.end();
 }
@@ -174,7 +174,7 @@ Wippersnapper_FS::~Wippersnapper_FS() {
 /*!
     @brief    Read a JSON document, closing the native handle on every path.
 */
-ProvisioningError Wippersnapper_FS::readJson(const char *path,
+ProvisioningError WipperSnapper_TinyUSB::readJson(const char *path,
                                            JsonDocument &doc) {
   doc.clear();
   if (!wipperFatFs_v2.exists(path))
@@ -219,7 +219,7 @@ bool disableMacOSIndexing() {
                 If true, forces a new filesystem to be created. [DESTRUCTIVE]
     @return   True if filesystem initialized correctly, false otherwise.
 */
-bool Wippersnapper_FS::writeFSContents() {
+bool WipperSnapper_TinyUSB::writeFSContents() {
   // If CircuitPython was previously installed - erase CircuitPython's default
   // filesystem
   eraseCPFS();
@@ -247,7 +247,7 @@ bool Wippersnapper_FS::writeFSContents() {
 /*!
     @brief    Initializes the USB MSC device.
 */
-void Wippersnapper_FS::initUSBMSC() {
+void WipperSnapper_TinyUSB::initUSBMSC() {
   // Set disk vendor id, product id and revision with string up to 8, 16, 4
   // characters respectively
   usb_msc_v2.setID("Adafruit", "External Flash", "1.0");
@@ -275,7 +275,7 @@ void Wippersnapper_FS::initUSBMSC() {
     @brief    Checks if secrets.json file exists on the flash filesystem.
     @returns  True if secrets.json file exists, False otherwise.
 */
-bool Wippersnapper_FS::getSecretsFile() {
+bool WipperSnapper_TinyUSB::getSecretsFile() {
   // Does secrets.json file exist?
   return wipperFatFs_v2.exists("/secrets.json");
 }
@@ -283,7 +283,7 @@ bool Wippersnapper_FS::getSecretsFile() {
 /*!
     @brief    Erases the default CircuitPython filesystem if it exists.
 */
-void Wippersnapper_FS::eraseCPFS() {
+void WipperSnapper_TinyUSB::eraseCPFS() {
   if (wipperFatFs_v2.exists("/boot_out.txt")) {
     wipperFatFs_v2.remove("/boot_out.txt");
     wipperFatFs_v2.remove("/code.py");
@@ -295,7 +295,7 @@ void Wippersnapper_FS::eraseCPFS() {
 /*!
     @brief    Erases the existing "wipper_boot_out.txt" file from the FS.
 */
-void Wippersnapper_FS::eraseBootFile() {
+void WipperSnapper_TinyUSB::eraseBootFile() {
   _bootLogReady = false;
   // overwrite previous boot_out file on each boot
   if (wipperFatFs_v2.exists("/wipper_boot_out.txt"))
@@ -305,7 +305,7 @@ void Wippersnapper_FS::eraseBootFile() {
 /*!
     @brief    Creates or overwrites `wipper_boot_out.txt` file to FS.
 */
-bool Wippersnapper_FS::createBootFile() {
+bool WipperSnapper_TinyUSB::createBootFile() {
   bool is_success = false;
   char sMAC[18] = {0};
 
@@ -362,7 +362,7 @@ bool Wippersnapper_FS::createBootFile() {
 /*!
     @brief    Creates a default secrets.json file on the filesystem.
 */
-void Wippersnapper_FS::createSecretsFile() {
+void WipperSnapper_TinyUSB::createSecretsFile() {
   // Open file for writing
   File32 secretsFile = wipperFatFs_v2.open("/secrets.json", FILE_WRITE);
 
@@ -391,7 +391,7 @@ void Wippersnapper_FS::createSecretsFile() {
 /*!
     @brief    Log a sanitized credentials summary after successful parsing.
 */
-void Wippersnapper_FS::secretsComplete() {
+void WipperSnapper_TinyUSB::secretsComplete() {
   // Users share this file when asking for help, so never log the WiFi
   // password or IO key, only their lengths
   String secrets = String("Secrets Contents\nNetwork SSID: ") +
@@ -414,7 +414,7 @@ void Wippersnapper_FS::secretsComplete() {
                 errors. False (default) prints it and returns, for log
                 lines and warnings.
 */
-void Wippersnapper_FS::writeToBootOut(PGM_P str, bool halt) {
+void WipperSnapper_TinyUSB::writeToBootOut(PGM_P str, bool halt) {
   if (halt) fsHalt(str);
   File32 bootFile = wipperFatFs_v2.open("/wipper_boot_out.txt", FILE_WRITE);
   if (bootFile) {
@@ -429,31 +429,45 @@ void Wippersnapper_FS::writeToBootOut(PGM_P str, bool halt) {
     @brief    Reports a fatal provisioning error using the shared halt loop.
     @param    msg
                 Error message to print to serial console.
+    @param    status
+                LED status to display; defaults to the runtime error status.
 */
-void Wippersnapper_FS::fsHalt(String msg) {
-  fsHalt(msg, WS_LED_STATUS_ERROR_RUNTIME);
-}
-void Wippersnapper_FS::fsHalt(String msg, ws_led_status_t status) {
-  prepareForHalt();
-  appendDiagnostic(formatProvisioningError("ERROR: ", msg).c_str());
+void WipperSnapper_TinyUSB::fsHalt(String msg, ws_led_status_t status) {
+  TinyUSBDevice.attach();
+  delay(500);
+  appendToBootOut(formatProvisioningError("ERROR: ", msg).c_str());
   haltWithSerialError(msg, status);
 }
-void Wippersnapper_FS::handleProvisioningResult(ProvisioningError error) {
+
+/*!
+    @brief    Handles the completion of the provisioning process.
+    @param    error
+                The provisioning error code.
+*/
+void WipperSnapper_TinyUSB::finishProvisioning(ProvisioningError error) {
   if (error != ProvisioningError::None)
     fsHalt(provisioningErrorMessage(error));
   secretsComplete();
 }
-void Wippersnapper_FS::reportWarning(const String &message) {
+
+/*!
+    @brief    Reports a non-fatal warning during provisioning.
+    @param    message
+                Warning message to print to serial console and append to boot log.
+*/
+void WipperSnapper_TinyUSB::reportWarning(const String &message) {
   if (!message.length())
     return;
-  appendDiagnostic(formatProvisioningError("WARNING: ", message).c_str());
+  appendToBootOut(formatProvisioningError("WARNING: ", message).c_str());
   warnViaSerial(message);
 }
-void Wippersnapper_FS::prepareForHalt() {
-  TinyUSBDevice.attach();
-  delay(500);
-}
-void Wippersnapper_FS::appendDiagnostic(const char *message) {
+
+/*!
+    @brief    Appends a message to the boot output log if the boot log is ready.
+    @param    message
+                The message to append to the boot log.
+*/
+void WipperSnapper_TinyUSB::appendToBootOut(const char *message) {
   if (!_bootLogReady)
     return;
   File32 file = wipperFatFs_v2.open("/wipper_boot_out.txt", FILE_WRITE);
@@ -468,7 +482,7 @@ void Wippersnapper_FS::appendDiagnostic(const char *message) {
 /*!
     @brief    Creates a default display_config.json file on the filesystem.
 */
-void Wippersnapper_FS::createDisplayConfig() {
+void WipperSnapper_TinyUSB::createDisplayConfig() {
   // Open file for writing
   File32 displayFile = wipperFatFs_v2.open("/display_config.json", FILE_WRITE);
 
@@ -502,7 +516,7 @@ void Wippersnapper_FS::createDisplayConfig() {
     @param    dispCfg
                 displayConfig struct to populate.
 */
-void Wippersnapper_FS::parseDisplayConfig(displayConfig &dispCfg) {
+void WipperSnapper_TinyUSB::parseDisplayConfig(displayConfig &dispCfg) {
   // Check if display_config.json file exists, if not, generate it
   if (!wipperFatFs_v2.exists("/display_config.json")) {
     WS_DEBUG_PRINTLN("Could not find display_config.json, generating...");

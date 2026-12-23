@@ -24,7 +24,8 @@ def relevant(report):
     result = {}
     for symbol in report["symbols"]:
         name = symbol["name"]
-        if any(token in name for token in ("Provisioning", "provisioning", "Wippersnapper_FS", "WipperSnapper_LittleFS", "parseConfigFile")):
+        # Include the former TinyUSB class name when comparing older builds.
+        if any(token in name for token in ("Provisioning", "provisioning", "Wippersnapper_FS", "WipperSnapper_TinyUSB", "WipperSnapper_LittleFS", "parseConfigFile")):
             result[name] = result.get(name, 0) + symbol["size"]
     return result
 

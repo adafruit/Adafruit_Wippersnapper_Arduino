@@ -169,7 +169,7 @@
 #include "provisioning/ConfigJson.h"
 #include "provisioning/sdcard/ws_sdcard.h"
 #if defined(USE_TINYUSB)
-#include "provisioning/tinyusb/Wippersnapper_FS.h"
+#include "provisioning/tinyusb/WipperSnapper_TinyUSB.h"
 #endif
 #if defined(USE_LITTLEFS)
 #include "provisioning/littlefs/WipperSnapper_LittleFS.h"
@@ -198,7 +198,7 @@
 #define WS_TOPIC_PREFIX_LEN 9      ///< (i.e: "/ws-d2b/")
 
 // Forward declarations
-class Wippersnapper_FS;
+class WipperSnapper_TinyUSB;
 class ws_sdcard;
 class CheckinModel;
 class ComponentsController;
@@ -296,7 +296,7 @@ public:
 
   // TODO: We really should look at making these static definitions, not dynamic
   // to free up space on the heap
-  Wippersnapper_FS *_fileSystemV2; ///< Instance of Filesystem (native USB)
+  WipperSnapper_TinyUSB *_fileSystemV2; ///< TinyUSB provisioning and storage instance
   ws_sdcard *_sdCardV2; ///< Instance of SD card class
 
   // API v2 Components

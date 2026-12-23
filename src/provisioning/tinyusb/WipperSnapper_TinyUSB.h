@@ -1,19 +1,19 @@
 /*!
- * @file Wippersnapper_FS.h
+ * @file WipperSnapper_TinyUSB.h
  *
- * Wippersnapper filesystem
+ * WipperSnapper TinyUSB filesystem
  *
  * Adafruit invests time and resources providing this open source code,
  * please support Adafruit and open-source hardware by purchasing
  * products from Adafruit!
  *
- * Copyright (c) Brent Rubell 2021-2024 for Adafruit Industries.
+ * Copyright (c) Brent Rubell 2021-2026 for Adafruit Industries.
  *
  * BSD license, all text here must be included in any redistribution.
  *
  */
-#ifndef WIPPERSNAPPER_FS_V2_H
-#define WIPPERSNAPPER_FS_V2_H
+#ifndef WIPPERSNAPPER_TINYUSB_H
+#define WIPPERSNAPPER_TINYUSB_H
 
 #include "Adafruit_SPIFlash.h"
 #include "Adafruit_TinyUSB.h"
@@ -37,21 +37,20 @@ int32_t qspi_msc_read_cb_v2(uint32_t lba, void *buffer, uint32_t bufsize);
 void qspi_msc_flush_cb_v2(void);
 
 /*!
-    @brief  Class that handles Wippersnapper's optional filesystem commands
-                and storage.
+    @brief  Class that handles TinyUSB-backed provisioning and storage.
 */
-class Wippersnapper_FS : public Provisioning {
+class WipperSnapper_TinyUSB : public Provisioning {
 public:
-  Wippersnapper_FS();
-  ~Wippersnapper_FS() override;
+  WipperSnapper_TinyUSB();
+  ~WipperSnapper_TinyUSB() override;
 
   void initUSBMSC();
 
-  void handleProvisioningResult(ProvisioningError error);
+  void finishProvisioning(ProvisioningError error);
 
   bool writeFSContents();
-  void fsHalt(String msg);
-  void fsHalt(String msg, ws_led_status_t ledStatusColor);
+  void fsHalt(String msg,
+              ws_led_status_t status = WS_LED_STATUS_ERROR_RUNTIME);
   void eraseCPFS();
 
   bool createBootFile();
@@ -70,11 +69,10 @@ protected:
   void reportWarning(const String &message) override;
 
 private:
-  void appendDiagnostic(const char *message);
-  void prepareForHalt();
+  void appendToBootOut(const char *message);
   void secretsComplete();
   bool _bootLogReady = false;
   bool _is_secrets_file_empty = false;
 };
 extern wippersnapper *Ws;
-#endif // Wippersnapper_FS_V2_V2_H
+#endif // WIPPERSNAPPER_TINYUSB_H
