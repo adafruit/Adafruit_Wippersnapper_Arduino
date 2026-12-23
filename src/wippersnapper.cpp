@@ -276,19 +276,18 @@ void wippersnapper::provision() {
   // Initialize the status LED for signaling FS errors
   initStatusLED();
 
-  { // Boot-only parsers and LittleFS mount.
+  { // Keep the LittleFS mount scoped to provisioning.
 // Initialize the filesystem
 #ifdef USE_TINYUSB
     _fileSystemV2 = new Wippersnapper_FS();
-    Provisioning provisioning(*_fileSystemV2);
+    Wippersnapper_FS &provisioning = *_fileSystemV2;
 #elif defined(USE_LITTLEFS)
-    WipperSnapper_LittleFS adapter;
-    Provisioning provisioning(adapter);
+    WipperSnapper_LittleFS provisioning;
 #endif
 
 // Determine if app is in SDLogger mode
 #if defined(USE_TINYUSB) || defined(USE_LITTLEFS)
-    provisioning.getSdCsPin();
+    provisioning.getSdCsPinFromConfigFile();
 #elif defined(OFFLINE_MODE_WOKWI)
     WS_DEBUG_PRINTLN("Wokwi offline mode detected, setting SD CS pin to 15");
     Ws->pin_sd_cs = 15;
@@ -308,17 +307,13 @@ void wippersnapper::provision() {
     }
 
 #if defined(USE_TINYUSB) || defined(USE_LITTLEFS)
-    ProvisioningResult result = provisioning.parseSecrets();
-#ifdef USE_TINYUSB
-    _fileSystemV2->handleProvisioningResult(result);
-#else
-    adapter.handleProvisioningResult(result);
-#endif
+    ProvisioningError error = provisioning.parseSecretsFile();
+    provisioning.handleProvisioningResult(error);
 #else
     check_valid_ssid(); // non-fs-backed, sets global credentials within network
                         // iface
 #endif
-  } // Destroy provisioning before the local LittleFS adapter.
+  } // Unmount the local LittleFS instance; TinyUSB remains available at runtime.
   // Set the status pixel's brightness
   setStatusLEDBrightness(Ws->_configV2.status_pixel_brightness);
   // Set device's wireless credentials

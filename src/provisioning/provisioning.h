@@ -1,13 +1,13 @@
 /*!
  * @file provisioning.h
  *
- * WipperSnapper shared provisioning
+ * WipperSnapper Shared Provisioning
  *
  * Adafruit invests time and resources providing this open source code,
  * please support Adafruit and open-source hardware by purchasing
  * products from Adafruit!
  *
- * Copyright (c) Brent Rubell 2024 for Adafruit Industries.
+ * Copyright (c) Brent Rubell 2026 for Adafruit Industries.
  *
  * BSD license, all text here must be included in any redistribution.
  *
@@ -17,48 +17,37 @@
 #include "components/statusLED/Wippersnapper_StatusLED.h"
 #include <Arduino.h>
 
-enum class JsonReadStatus { Ok, Missing, OpenFailed, InvalidJson };
-struct JsonReadResult {
-  JsonReadStatus status;
-  DeserializationError error;
-  JsonReadResult(JsonReadStatus s,
-                 DeserializationError e = DeserializationError::Ok)
-      : status(s), error(e) {}
-};
+enum ProvisioningError {
+  None,                       ///< Reading or parsing succeeded.
+  FileMissing,                ///< The requested file does not exist.
+  FileOpenFailed,             ///< The requested file could not be opened for reading.
+  JsonEmptyInput,             ///< No JSON content was available to parse.
+  JsonIncompleteInput,        ///< Input ended before the JSON document was complete.
+  InvalidJson,                ///< The input contains invalid JSON syntax.
+  JsonNoMemory,               ///< Insufficient memory to deserialize the JSON document.
+  JsonTooDeep,                ///< JSON nesting exceeds the parser's depth limit.
+  MissingNetwork,             ///< secrets.json has no network_type_wifi entry.
+  EmptyAlternativeNetworks,   ///< alternative_networks is an empty array.
+  InvalidAlternativeNetworks, ///< alternative_networks is present but is not an array.
+  InvalidIoCredentials,       ///< IO credentials contain default placeholder values.
+  InvalidNetworkCredentials   ///< WiFi credentials contain default placeholder values.
+}; ///< File reading and provisioning errors
 
-/** Non-owning provisioning backend. Native handles never escape readJson(). */
-class filesystemAdapter {
-public:
-  virtual ~filesystemAdapter() = default;
-  /** Clear doc before reading; close the file and clear partial JSON on error.
-   */
-  virtual JsonReadResult readJson(const char *path, JsonDocument &doc) = 0;
-};
+ProvisioningError convertJsonErrorToProvisioningError(DeserializationError error);
+String provisioningErrorMessage(ProvisioningError error);
+String formatProvisioningError(const char *prefix, const String &message);
+void warnViaSerial(const String &message);
+void haltWithSerialError(const String &message,
+                         ws_led_status_t status = WS_LED_STATUS_ERROR_RUNTIME);
 
-String provisioningDiagnostic(const char *prefix, const String &message);
-void provisioningWarning(const String &message);
-[[noreturn]] void
-provisioningHalt(const String &message,
-                ws_led_status_t status = WS_LED_STATUS_ERROR_RUNTIME);
-
-/** Parsing outcomes; concrete adapters decide how to report them. */
-struct ProvisioningResult {
-  String error;
-  String alternativeNetworksWarning;
-  String countryWarning;
-  // Validation must fail even if allocating the diagnostic text fails.
-  bool success = false;
-  bool ok() const { return success; }
-};
-
-/** Boot-time parser; the caller owns the adapter and must outlive this object.
- */
+/** Shared provisioning parser; filesystem subclasses provide JSON reading. */
 class Provisioning {
 public:
-  explicit Provisioning(filesystemAdapter &adapter) : _adapter(adapter) {}
-  ProvisioningResult parseSecrets();
-  void getSdCsPin();
+  virtual ~Provisioning() = default;
+  ProvisioningError parseSecretsFile(); ///< Parses secrets.json; returns None on success
+  void getSdCsPinFromConfigFile(); ///< Retrieves the SD card chip select pin from the configuration JSON
 
-private:
-  filesystemAdapter &_adapter;
+protected:
+  virtual ProvisioningError readJson(const char *path, JsonDocument &doc) = 0; ///< FS-native JSON read
+  virtual void reportWarning(const String &message) = 0; ///< Reports a warning without halting
 };

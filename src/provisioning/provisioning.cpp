@@ -15,7 +15,75 @@
 #include "provisioning.h"
 #include "wippersnapper.h"
 
-String provisioningDiagnostic(const char *prefix, const String &text) {
+ProvisioningError convertJsonErrorToProvisioningError(DeserializationError error) {
+  switch (error.code()) {
+  case DeserializationError::Ok:
+    return ProvisioningError::None;
+  case DeserializationError::EmptyInput:
+    return ProvisioningError::JsonEmptyInput;
+  case DeserializationError::IncompleteInput:
+    return ProvisioningError::JsonIncompleteInput;
+  case DeserializationError::NoMemory:
+    return ProvisioningError::JsonNoMemory;
+  case DeserializationError::TooDeep:
+    return ProvisioningError::JsonTooDeep;
+  default:
+    return ProvisioningError::InvalidJson;
+  }
+}
+
+String provisioningErrorMessage(ProvisioningError error) {
+  const char *jsonError = nullptr;
+  switch (error) {
+  case ProvisioningError::None:
+    return "";
+  case ProvisioningError::FileMissing:
+    return "Failed to find secrets.json!";
+  case ProvisioningError::FileOpenFailed:
+    return "Failed to open secrets.json for reading!";
+  case ProvisioningError::JsonEmptyInput:
+    jsonError = "EmptyInput";
+    break;
+  case ProvisioningError::JsonIncompleteInput:
+    jsonError = "IncompleteInput";
+    break;
+  case ProvisioningError::InvalidJson:
+    jsonError = "InvalidInput";
+    break;
+  case ProvisioningError::JsonNoMemory:
+    jsonError = "NoMemory";
+    break;
+  case ProvisioningError::JsonTooDeep:
+    jsonError = "TooDeep";
+    break;
+  case ProvisioningError::MissingNetwork:
+    return "Could not find network_type_wifi in secrets.json!";
+  case ProvisioningError::EmptyAlternativeNetworks:
+    return "No alternative network entries found under "
+           "network_type_wifi.alternative_networks in secrets.json!";
+  case ProvisioningError::InvalidAlternativeNetworks:
+    return "Unrecognised value type for "
+           "network_type_wifi.alternative_networks in secrets.json!";
+  case ProvisioningError::InvalidIoCredentials:
+    return "Invalid IO credentials in secrets.json; set io_username and io_key.";
+  case ProvisioningError::InvalidNetworkCredentials:
+    return "Invalid WiFi credentials in secrets.json; set network_ssid and "
+           "network_password.";
+  default:
+    return "Unknown provisioning error.";
+  }
+  return String("Unable to parse secrets.json: ") + jsonError;
+}
+
+/*!
+    @brief    Formats a provisioning error message with a given prefix.
+    @param    prefix
+                Prefix to prepend to the message (e.g., "ERROR: ").
+    @param    text
+                Original message text.
+    @returns  Formatted message string.
+*/
+String formatProvisioningError(const char *prefix, const String &text) {
   String message = text;
   message.trim();
   if (message.startsWith("ERROR: "))
@@ -27,17 +95,28 @@ String provisioningDiagnostic(const char *prefix, const String &text) {
   return String(prefix) + message;
 }
 
-void provisioningWarning(const String &message) {
+/*!
+    @brief    Logs a warning message to the serial console.
+    @param    message
+                Warning message to print.
+*/
+void warnViaSerial(const String &message) {
   if (!message.length())
     return;
-  String line = provisioningDiagnostic("WARNING: ", message);
+  String line = formatProvisioningError("WARNING: ", message);
   WS_DEBUG_PRINTLNVAR(line.c_str());
 }
 
-[[noreturn]] void provisioningHalt(const String &message,
-                                 ws_led_status_t status) {
+/*!
+    @brief    Halts execution and logs an error message to the serial console.
+    @param    message
+                Error message to print.
+    @param    status
+                LED status to display before halting.
+*/
+void haltWithSerialError(const String &message, ws_led_status_t status) {
   statusLEDSolid(status);
-  String line = provisioningDiagnostic("ERROR: ", message);
+  String line = formatProvisioningError("ERROR: ", message);
   for (;;) {
     WS_DEBUG_PRINTLNVAR(line.c_str());
     delay(5 * ONE_SECOND_IN_MS);
@@ -45,34 +124,28 @@ void provisioningWarning(const String &message) {
   }
 }
 
-void Provisioning::getSdCsPin() {
+/*!
+    @brief    Reads the SD CS pin from the config.json file.
+*/
+void Provisioning::getSdCsPinFromConfigFile() {
   Ws->pin_sd_cs = 255;
-  JsonReadResult result = _adapter.readJson("/config.json", Ws->_config_doc);
-  if (result.status != JsonReadStatus::Ok) {
+  ProvisioningError error = readJson("/config.json", Ws->_config_doc);
+  if (error != ProvisioningError::None) {
     Ws->_config_doc.clear();
     return;
   }
   Ws->pin_sd_cs = Ws->_config_doc["exportedFromDevice"]["sd_cs_pin"] | 255;
 }
 
-ProvisioningResult Provisioning::parseSecrets() {
-  ProvisioningResult outcome;
+/*!
+    @brief    Parses the secrets.json file and populates the internal configuration.
+    @returns  ProvisioningError indicating success or failure.
+*/
+ProvisioningError Provisioning::parseSecretsFile() {
   JsonDocument doc;
-  JsonReadResult result = _adapter.readJson("/secrets.json", doc);
-  if (result.status == JsonReadStatus::Missing) {
-    outcome.error =
-        "No secrets.json found on filesystem - did you upload credentials?";
-    return outcome;
-  }
-  if (result.status == JsonReadStatus::OpenFailed) {
-    outcome.error = "Could not open secrets.json file for reading!";
-    return outcome;
-  }
-  if (result.status == JsonReadStatus::InvalidJson) {
-    outcome.error =
-        String("Unable to parse secrets.json: ") + result.error.c_str();
-    return outcome;
-  }
+  ProvisioningError error = readJson("/secrets.json", doc);
+  if (error != ProvisioningError::None)
+    return error;
   Ws->_isWiFiMultiV2 = false;
   memset(Ws->_multiNetworksV2, 0, sizeof(Ws->_multiNetworksV2));
   if (doc.containsKey("network_type_wifi")) {
@@ -93,10 +166,7 @@ ProvisioningResult Provisioning::parseSecrets() {
       WS_DEBUG_PRINT("Network count: ");
       WS_DEBUG_PRINTLNVAR(altNetworkCount);
       if (altNetworkCount == 0) {
-        outcome.error =
-            "ERROR: No alternative network entries found under "
-            "network_type_wifi.alternative_networks in secrets.json!";
-        return outcome;
+        return ProvisioningError::EmptyAlternativeNetworks;
       }
       // check if over 3, warn user and take first three
       for (size_t i = 0; i < altNetworkCount; i++) {
@@ -104,7 +174,7 @@ ProvisioningResult Provisioning::parseSecrets() {
           String msg = String("WARNING: More than 3 networks in secrets.json, "
                               "only the first 3 will be used. Not using ") +
                        (altnetworks[i]["network_ssid"] | "") + "\n";
-          outcome.alternativeNetworksWarning = msg;
+          reportWarning(msg);
           break;
         }
         convertFromJson(altnetworks[i], Ws->_multiNetworksV2[i]);
@@ -116,13 +186,10 @@ ProvisioningResult Provisioning::parseSecrets() {
       }
       Ws->_isWiFiMultiV2 = true;
     } else {
-      outcome.error = "ERROR: Unrecognised value type for "
-                      "network_type_wifi.alternative_networks in secrets.json!";
-      return outcome;
+      return ProvisioningError::InvalidAlternativeNetworks;
     }
   } else {
-    outcome.error = "ERROR: Could not find network_type_wifi in secrets.json!";
-    return outcome;
+    return ProvisioningError::MissingNetwork;
   }
 
   // Extract a config struct from the JSON document
@@ -138,26 +205,19 @@ ProvisioningResult Provisioning::parseSecrets() {
         String("WARNING: network_country in secrets.json must be a "
                "two letter ISO 3166 code, such as \"GB\". Ignoring: ") +
         (country | "(not a string)") + "\n";
-    outcome.countryWarning = msg;
+    reportWarning(msg);
   }
 
   // Validate the config struct is not filled with default values
   if (strcmp(Ws->_configV2.aio_user, "YOUR_IO_USERNAME_HERE") == 0 ||
       strcmp(Ws->_configV2.aio_key, "YOUR_IO_KEY_HERE") == 0) {
-    outcome.error =
-        "ERROR: Invalid IO credentials in secrets.json! TO FIX: Please change "
-        "io_username and io_key to match your Adafruit IO credentials!\n";
-    return outcome;
+    return ProvisioningError::InvalidIoCredentials;
   }
 
   if (strcmp(Ws->_configV2.network.ssid, "YOUR_WIFI_SSID_HERE") == 0 ||
       strcmp(Ws->_configV2.network.pass, "YOUR_WIFI_PASS_HERE") == 0) {
-    outcome.error = "ERROR: Invalid network credentials in secrets.json! TO "
-                    "FIX: Please change network_ssid and network_password to "
-                    "match your Adafruit IO credentials!\n";
-    return outcome;
+    return ProvisioningError::InvalidNetworkCredentials;
   }
 
-  outcome.success = true;
-  return outcome;
+  return ProvisioningError::None;
 }

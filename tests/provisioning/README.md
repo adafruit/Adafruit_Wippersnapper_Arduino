@@ -5,10 +5,13 @@ AddressSanitizer/UndefinedBehaviorSanitizer. Set `ARDUINOJSON_SRC` to an
 ArduinoJson 7 `src` directory if the default PlatformIO dependency is absent.
 
 The tests compile the production shared parser and ConfigJson converters against
-small Arduino/application/LittleFS shims and the real ArduinoJson implementation. They
-cover read failures (including NoMemory), credential validation, alternative
-networks up to 128 entries, country codes, partial-document SD fallback, diagnostic
-formatting/cadence/LED overrides, returned warnings on validation failure,
+small Arduino/application/LittleFS shims and the real ArduinoJson implementation.
+A test subclass supplies JSON through the protected readJson() method on
+Provisioning and captures warnings through reportWarning(). The tests cover
+error enum returns (including JSON read failures), credential validation,
+alternative networks up to 128 entries, country codes, partial-document SD
+fallback, diagnostic formatting/cadence/LED overrides, warnings reported before
+validation failure,
 LittleFS result reporting, JSON handoff allocation release, and LittleFS adapter
 handle closure/unmounting. The halt loop is interrupted by a test-only exception
 from the delay shim after two prints.

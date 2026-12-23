@@ -21,11 +21,14 @@
 /*!
     @brief  Class that handles WipperSnapper's LittleFS filesystem.
 */
-class WipperSnapper_LittleFS : public filesystemAdapter {
+class WipperSnapper_LittleFS : public Provisioning {
 public:
   WipperSnapper_LittleFS();
-  ~WipperSnapper_LittleFS();
-  void handleProvisioningResult(const ProvisioningResult &result);
-  JsonReadResult readJson(const char *path, JsonDocument &doc) override;
+  ~WipperSnapper_LittleFS() override;
+  void handleProvisioningResult(ProvisioningError error);
+
+protected:
+  ProvisioningError readJson(const char *path, JsonDocument &doc) override;
+  void reportWarning(const String &message) override;
 };
 #endif // WIPPERSNAPPER_LITTLEFS_H

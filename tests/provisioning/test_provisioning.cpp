@@ -27,17 +27,22 @@ void delay(unsigned long ms) {
     throw Halt{}; // observe two iterations, then stop
 }
 void yield() {}
-struct Fake : filesystemAdapter {
+struct Fake : Provisioning {
   std::string input;
-  JsonReadStatus status = JsonReadStatus::Ok;
-  DeserializationError error = DeserializationError::NoMemory;
-  JsonReadResult readJson(const char *, JsonDocument &doc) override {
+  std::vector<std::string> warnings;
+  void reportWarning(const String &message) override {
+    warnings.emplace_back(message.c_str());
+    warnViaSerial(message);
+  }
+  ProvisioningError readError = ProvisioningError::None;
+  ProvisioningError readJson(const char *, JsonDocument &doc) override {
     doc.clear();
-    auto err = deserializeJson(doc, input);
-    if (status != JsonReadStatus::Ok)
-      return {status, error};
-    return err ? JsonReadResult(JsonReadStatus::InvalidJson, err)
-               : JsonReadResult(JsonReadStatus::Ok);
+    if (readError != ProvisioningError::None)
+      return readError;
+    auto error = deserializeJson(doc, input);
+    if (error)
+      doc.clear();
+    return convertJsonErrorToProvisioningError(error);
   }
 };
 std::string valid =
@@ -47,15 +52,15 @@ void reset() {
   delays.clear();
   events.clear();
 }
-void expectError(Fake &f) {
+void expectError(Fake &f, ProvisioningError expected) {
   reset();
-  auto result = Provisioning(f).parseSecrets();
-  assert(!result.ok());
+  auto result = f.parseSecretsFile();
+  assert(result == expected);
   assert(delays.empty());
-  assert(std::string(result.error.c_str()).find("private-key") ==
-         std::string::npos);
-  assert(std::string(result.error.c_str()).find("private-pass") ==
-         std::string::npos);
+  assert(std::string(provisioningErrorMessage(result).c_str())
+             .find("private-key") == std::string::npos);
+  assert(std::string(provisioningErrorMessage(result).c_str())
+             .find("private-pass") == std::string::npos);
   for (auto &line : serialLines) {
     assert(line.find("private-key") == std::string::npos);
     assert(line.find("private-pass") == std::string::npos);
@@ -99,24 +104,27 @@ void checkHandoffRelease() {
   deserializeJson(handoff, "{}");
   handoff.clear();
 }
+struct TestLittleFS : WipperSnapper_LittleFS {
+  using WipperSnapper_LittleFS::readJson;
+};
 void checkLittleFS() {
   JsonDocument doc;
   {
-    WipperSnapper_LittleFS adapter;
+    TestLittleFS adapter;
     fsState.contents = R"({"value":42})";
-    assert(adapter.readJson("/config.json", doc).status == JsonReadStatus::Ok);
+    assert(adapter.readJson("/config.json", doc) == ProvisioningError::None);
     assert(doc["value"] == 42 && fsState.closes == 1);
     fsState.contents = R"({"value":42,)";
-    assert(adapter.readJson("/config.json", doc).status ==
-           JsonReadStatus::InvalidJson);
+    assert(adapter.readJson("/config.json", doc) ==
+           ProvisioningError::JsonIncompleteInput);
     assert(doc.isNull() && fsState.closes == 2);
     fsState.present = false;
-    assert(adapter.readJson("/config.json", doc).status ==
-           JsonReadStatus::Missing);
+    assert(adapter.readJson("/config.json", doc) ==
+           ProvisioningError::FileMissing);
     fsState.present = true;
     fsState.readable = false;
-    assert(adapter.readJson("/config.json", doc).status ==
-           JsonReadStatus::OpenFailed);
+    assert(adapter.readJson("/config.json", doc) ==
+           ProvisioningError::FileOpenFailed);
   }
   assert(fsState.mounts == 1 && fsState.unmounts == 1);
 }
@@ -125,23 +133,42 @@ int main() {
   checkHandoffRelease();
   Fake f;
   f.input = valid;
-  assert(Provisioning(f).parseSecrets().ok());
+  assert(f.parseSecretsFile() == ProvisioningError::None);
   assert(!state._isWiFiMultiV2);
-  for (auto status : {JsonReadStatus::Missing, JsonReadStatus::OpenFailed,
-                      JsonReadStatus::InvalidJson}) {
+  for (auto error :
+       {ProvisioningError::FileMissing, ProvisioningError::FileOpenFailed,
+        ProvisioningError::JsonNoMemory}) {
     Fake bad;
     bad.input = valid;
-    bad.status = status;
-    expectError(bad);
+    bad.readError = error;
+    expectError(bad, error);
   }
+  assert(convertJsonErrorToProvisioningError(DeserializationError::NoMemory) ==
+         ProvisioningError::JsonNoMemory);
+  struct InvalidSecrets {
+    const char *input;
+    ProvisioningError expected;
+  };
   for (
-      const char *input :
-      {"{", "{}", R"({"network_type_wifi":{}})",
-       R"({"io_username":"u","io_key":"k","network_type_wifi":{"network_ssid":"YOUR_WIFI_SSID_HERE"}})"}) {
+      auto failure :
+      {InvalidSecrets{"", ProvisioningError::JsonEmptyInput},
+       InvalidSecrets{"{", ProvisioningError::JsonIncompleteInput},
+       InvalidSecrets{"!", ProvisioningError::InvalidJson},
+       InvalidSecrets{"{}", ProvisioningError::MissingNetwork},
+       InvalidSecrets{R"({"network_type_wifi":{}})",
+                      ProvisioningError::InvalidIoCredentials},
+       InvalidSecrets{
+           R"({"io_username":"u","io_key":"k","network_type_wifi":{"network_ssid":"YOUR_WIFI_SSID_HERE"}})",
+           ProvisioningError::InvalidNetworkCredentials}}) {
     Fake bad;
-    bad.input = input;
-    expectError(bad);
+    bad.input = failure.input;
+    expectError(bad, failure.expected);
   }
+  Fake tooDeep;
+  tooDeep.input = std::string(12, '[') + "0" + std::string(12, ']');
+  expectError(tooDeep, ProvisioningError::JsonTooDeep);
+  assert(std::string(provisioningErrorMessage(ProvisioningError::JsonNoMemory)
+                         .c_str()) == "Unable to parse secrets.json: NoMemory");
   for (const char *alternatives : {"[]", "false", "null", "{}"}) {
     JsonDocument doc;
     deserializeJson(doc, valid);
@@ -150,7 +177,9 @@ int main() {
     doc["network_type_wifi"]["alternative_networks"].set(alt);
     Fake bad;
     serializeJson(doc, bad.input);
-    expectError(bad);
+    expectError(bad, std::string(alternatives) == "[]"
+                         ? ProvisioningError::EmptyAlternativeNetworks
+                         : ProvisioningError::InvalidAlternativeNetworks);
   }
   for (int count : {1, 3, 4, 128}) {
     JsonDocument doc;
@@ -160,10 +189,10 @@ int main() {
       arr.add<JsonObject>()["network_ssid"] = std::to_string(i);
     Fake multi;
     serializeJson(doc, multi.input);
-    auto result = Provisioning(multi).parseSecrets();
-    assert(state._isWiFiMultiV2 && result.ok());
+    auto result = multi.parseSecretsFile();
+    assert(state._isWiFiMultiV2 && result == ProvisioningError::None);
     assert(std::string(state._multiNetworksV2[0].ssid) == "0");
-    assert((result.alternativeNetworksWarning.length() > 0) == (count > 3));
+    assert(multi.warnings.size() == (count > 3 ? 1u : 0u));
   }
   for (const char *country : {"gb", "USA"}) {
     JsonDocument doc;
@@ -171,28 +200,27 @@ int main() {
     doc["network_type_wifi"]["network_country"] = country;
     Fake cc;
     serializeJson(doc, cc.input);
-    auto result = Provisioning(cc).parseSecrets();
+    auto result = cc.parseSecretsFile();
     assert(std::string(state._configV2.network_country) ==
            (std::string(country) == "gb" ? "GB" : ""));
-    assert(result.ok());
-    assert((result.countryWarning.length() > 0) ==
-           (std::string(country) == "USA"));
+    assert(result == ProvisioningError::None);
+    assert(cc.warnings.size() == (std::string(country) == "USA" ? 1u : 0u));
   }
   Fake pin;
   pin.input = R"({"exportedFromDevice":{"sd_cs_pin":10}})";
-  Provisioning(pin).getSdCsPin();
+  pin.getSdCsPinFromConfigFile();
   assert(state.pin_sd_cs == 10 && !state._config_doc.isNull());
-  pin.status = JsonReadStatus::InvalidJson;
-  Provisioning(pin).getSdCsPin();
+  pin.readError = ProvisioningError::JsonIncompleteInput;
+  pin.getSdCsPinFromConfigFile();
   assert(state.pin_sd_cs == 255 && state._config_doc.isNull());
   reset();
-  provisioningWarning("");
+  warnViaSerial("");
   assert(serialLines.empty());
-  provisioningWarning("WARNING: sample\n");
+  warnViaSerial("WARNING: sample\n");
   assert(serialLines == std::vector<std::string>({"WARNING: sample"}));
   reset();
   try {
-    provisioningHalt("FATAL ERROR: sample", WS_LED_STATUS_FS_WRITE);
+    haltWithSerialError("FATAL ERROR: sample", WS_LED_STATUS_FS_WRITE);
   } catch (Halt &) {
   }
   assert(led == WS_LED_STATUS_FS_WRITE);
@@ -201,7 +229,7 @@ int main() {
   assert(delays == std::vector<unsigned long>({5000, 5000}));
   assert(events == std::vector<std::string>({"led", "serial", "serial"}));
 
-  // Retain both warnings if credential validation subsequently fails.
+  // Report both warnings during parsing, before a subsequent credential error.
   JsonDocument doc;
   deserializeJson(doc, valid);
   doc["network_type_wifi"]["network_country"] = "USA";
@@ -212,27 +240,40 @@ int main() {
   doc["io_key"] = "YOUR_IO_KEY_HERE";
   Fake badCredentials;
   serializeJson(doc, badCredentials.input);
-  auto result = Provisioning(badCredentials).parseSecrets();
-  assert(!result.ok() && result.countryWarning.length() &&
-         result.alternativeNetworksWarning.length());
+  auto result = badCredentials.parseSecretsFile();
+  assert(result == ProvisioningError::InvalidIoCredentials);
+  assert(badCredentials.warnings.size() == 2);
+  assert(badCredentials.warnings[0].find("WARNING: More than 3 networks") == 0);
+  assert(badCredentials.warnings[1].find("WARNING: network_country") == 0);
   {
     WipperSnapper_LittleFS adapter;
     reset();
-    assert(!ProvisioningResult{}.ok());
-    auto good = Provisioning(f).parseSecrets();
+    auto good = f.parseSecretsFile();
     reset();
     adapter.handleProvisioningResult(good);
     assert(serialLines.empty() && delays.empty());
+    fsState.readable = true;
+    fsState.contents = badCredentials.input;
+    auto error = adapter.parseSecretsFile();
+    assert(error == ProvisioningError::InvalidIoCredentials && delays.empty());
+    std::vector<std::string> diagnostics;
+    for (auto &line : serialLines) {
+      if (line.find("WARNING: ") == 0)
+        diagnostics.push_back(line);
+      assert(line.find("ERROR: ") != 0);
+    }
+    assert(diagnostics.size() == 2);
+    assert(diagnostics[0].find("WARNING: More than 3 networks") == 0);
+    assert(diagnostics[1].find("WARNING: network_country") == 0);
+    size_t beforeHalt = serialLines.size();
     try {
-      adapter.handleProvisioningResult(result);
+      adapter.handleProvisioningResult(error);
       assert(false);
     } catch (Halt &) {
     }
-    assert(serialLines.size() == 4);
-    assert(serialLines[0].find("WARNING: More than 3 networks") == 0);
-    assert(serialLines[1].find("WARNING: network_country") == 0);
-    assert(serialLines[2].find("ERROR: Invalid IO credentials") == 0);
-    assert(serialLines[3] == serialLines[2]);
+    assert(serialLines.size() == beforeHalt + 2);
+    assert(serialLines[beforeHalt].find("ERROR: Invalid IO credentials") == 0);
+    assert(serialLines[beforeHalt + 1] == serialLines[beforeHalt]);
     assert(led == WS_LED_STATUS_ERROR_RUNTIME);
     assert(delays == std::vector<unsigned long>({5000, 5000}));
   }

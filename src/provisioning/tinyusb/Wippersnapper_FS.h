@@ -40,15 +40,14 @@ void qspi_msc_flush_cb_v2(void);
     @brief  Class that handles Wippersnapper's optional filesystem commands
                 and storage.
 */
-class Wippersnapper_FS : public filesystemAdapter {
+class Wippersnapper_FS : public Provisioning {
 public:
   Wippersnapper_FS();
-  ~Wippersnapper_FS();
+  ~Wippersnapper_FS() override;
 
   void initUSBMSC();
 
-  JsonReadResult readJson(const char *path, JsonDocument &doc) override;
-  void handleProvisioningResult(const ProvisioningResult &result);
+  void handleProvisioningResult(ProvisioningError error);
 
   bool writeFSContents();
   void fsHalt(String msg);
@@ -66,11 +65,14 @@ public:
   void parseDisplayConfig(displayConfig &displayFile);
   void createDisplayConfig();
 #endif
+protected:
+  ProvisioningError readJson(const char *path, JsonDocument &doc) override;
+  void reportWarning(const String &message) override;
+
 private:
   void appendDiagnostic(const char *message);
   void prepareForHalt();
   void secretsComplete();
-  void reportWarning(const String &message);
   bool _bootLogReady = false;
   bool _is_secrets_file_empty = false;
 };

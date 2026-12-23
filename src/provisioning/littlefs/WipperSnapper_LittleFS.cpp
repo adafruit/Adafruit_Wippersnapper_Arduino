@@ -31,32 +31,32 @@
 
 WipperSnapper_LittleFS::WipperSnapper_LittleFS() {
   if (!LittleFS.begin())
-    provisioningHalt("Failure initializing LittleFS!");
+    haltWithSerialError("Failure initializing LittleFS!");
 }
 WipperSnapper_LittleFS::~WipperSnapper_LittleFS() { LittleFS.end(); }
 
 void WipperSnapper_LittleFS::handleProvisioningResult(
-    const ProvisioningResult &result) {
-  provisioningWarning(result.alternativeNetworksWarning);
-  provisioningWarning(result.countryWarning);
-  if (!result.ok())
-    provisioningHalt(result.error);
+    ProvisioningError error) {
+  if (error != ProvisioningError::None)
+    haltWithSerialError(provisioningErrorMessage(error));
 }
 
-JsonReadResult WipperSnapper_LittleFS::readJson(const char *path,
+void WipperSnapper_LittleFS::reportWarning(const String &message) {
+  warnViaSerial(message);
+}
+
+ProvisioningError WipperSnapper_LittleFS::readJson(const char *path,
                                                 JsonDocument &doc) {
   doc.clear();
   if (!LittleFS.exists(path))
-    return {JsonReadStatus::Missing};
+    return ProvisioningError::FileMissing;
   File file = LittleFS.open(path, "r");
   if (!file)
-    return {JsonReadStatus::OpenFailed};
+    return ProvisioningError::FileOpenFailed;
   DeserializationError error = deserializeJson(doc, file);
   file.close();
-  if (error) {
+  if (error)
     doc.clear();
-    return {JsonReadStatus::InvalidJson, error};
-  }
-  return {JsonReadStatus::Ok};
+  return convertJsonErrorToProvisioningError(error);
 }
 #endif

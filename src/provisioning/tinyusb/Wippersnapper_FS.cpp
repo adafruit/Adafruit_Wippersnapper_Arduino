@@ -174,20 +174,19 @@ Wippersnapper_FS::~Wippersnapper_FS() {
 /*!
     @brief    Read a JSON document, closing the native handle on every path.
 */
-JsonReadResult Wippersnapper_FS::readJson(const char *path, JsonDocument &doc) {
+ProvisioningError Wippersnapper_FS::readJson(const char *path,
+                                           JsonDocument &doc) {
   doc.clear();
   if (!wipperFatFs_v2.exists(path))
-    return {JsonReadStatus::Missing};
+    return ProvisioningError::FileMissing;
   File32 file = wipperFatFs_v2.open(path, FILE_READ);
   if (!file)
-    return {JsonReadStatus::OpenFailed};
+    return ProvisioningError::FileOpenFailed;
   DeserializationError error = deserializeJson(doc, file);
   file.close();
-  if (error) {
+  if (error)
     doc.clear();
-    return {JsonReadStatus::InvalidJson, error};
-  }
-  return {JsonReadStatus::Ok};
+  return convertJsonErrorToProvisioningError(error);
 }
 
 /*!
@@ -436,22 +435,19 @@ void Wippersnapper_FS::fsHalt(String msg) {
 }
 void Wippersnapper_FS::fsHalt(String msg, ws_led_status_t status) {
   prepareForHalt();
-  appendDiagnostic(provisioningDiagnostic("ERROR: ", msg).c_str());
-  provisioningHalt(msg, status);
+  appendDiagnostic(formatProvisioningError("ERROR: ", msg).c_str());
+  haltWithSerialError(msg, status);
 }
-void Wippersnapper_FS::handleProvisioningResult(
-    const ProvisioningResult &result) {
-  reportWarning(result.alternativeNetworksWarning);
-  reportWarning(result.countryWarning);
-  if (!result.ok())
-    fsHalt(result.error);
+void Wippersnapper_FS::handleProvisioningResult(ProvisioningError error) {
+  if (error != ProvisioningError::None)
+    fsHalt(provisioningErrorMessage(error));
   secretsComplete();
 }
 void Wippersnapper_FS::reportWarning(const String &message) {
   if (!message.length())
     return;
-  appendDiagnostic(provisioningDiagnostic("WARNING: ", message).c_str());
-  provisioningWarning(message);
+  appendDiagnostic(formatProvisioningError("WARNING: ", message).c_str());
+  warnViaSerial(message);
 }
 void Wippersnapper_FS::prepareForHalt() {
   TinyUSBDevice.attach();
