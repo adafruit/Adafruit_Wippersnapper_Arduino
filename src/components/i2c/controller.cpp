@@ -29,6 +29,7 @@
 using FnCreateI2CSensorDriver = drvBase *(*)(TwoWire *, uint16_t, uint32_t,
                                              const char *);
 
+/// @brief Flash-resident driver name and constructor used by the I2C factory.
 struct I2cSensorFactoryEntry {
   char name[DRV_BASE_NAME_LEN];   ///< Driver name, stored inline in flash.
   FnCreateI2CSensorDriver create; ///< Driver constructor.

@@ -514,11 +514,14 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
   return pb_read(stream, nullptr, stream->bytes_left);
 }
 
-// Borrowed view into the MQTT subscription buffer; dispatched synchronously
-// before cbBrokerToDevice returns. No decoded-envelope pointers escape.
+/**
+ * @brief Borrowed view of an encoded component in the MQTT subscription buffer.
+ * Used synchronously before cbBrokerToDevice returns; no decoded-envelope
+ * pointers escape.
+ */
 struct BrokerPayloadView {
-  pb_istream_t stream;
-  pb_size_t tag = 0;
+  pb_istream_t stream; ///< Stream over the encoded component payload.
+  pb_size_t tag = 0; ///< Component field tag, or zero if no payload was saved.
 };
 
 static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
