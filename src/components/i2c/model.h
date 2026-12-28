@@ -16,7 +16,6 @@
 #ifndef WS_I2C_MODEL_H
 #define WS_I2C_MODEL_H
 #include <Adafruit_Sensor.h>
-#include <memory>
 #include <nanopb/pb_decode.h>
 #include <nanopb/pb_encode.h>
 #include <protos/display.pb.h>
@@ -91,9 +90,9 @@ public:
       size_t count;
     };
     I2cModel *_model = nullptr;
-    std::unique_ptr<ws_i2c_AddressSpace[]> spaces;
-    std::unique_ptr<uint32_t[]> addresses;
-    std::unique_ptr<FoundAddressesCtx[]> found;
+    ws_i2c_AddressSpace *spaces = nullptr;
+    uint32_t *addresses = nullptr;
+    FoundAddressesCtx *found = nullptr;
     size_t spaces_count = 0;
     size_t spaces_capacity = 0;
     size_t addresses_count = 0;

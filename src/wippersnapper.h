@@ -145,6 +145,7 @@
 #include "ws_boards.h"
 #ifdef ARDUINO_ARCH_ESP32
 #include "helpers/ws_helper_esp.h"
+#include <esp32-hal-psram.h>
 #endif
 
 // Components (API v2)

@@ -32,9 +32,6 @@
  */
 
 #include "wippersnapper.h"
-#if defined(ARDUINO_ARCH_ESP32)
-#include <esp32-hal-psram.h>
-#endif
 
 // Build metadata from generate_ws_version.py (CI / PlatformIO); kept out of
 // wippersnapper.h so a new commit only rebuilds the files that print it
@@ -583,6 +580,8 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   }
   WS_PRINTER.println();
 #endif
+  // Empty view; this does not allocate storage for the payload bytes.
+  // tag stays zero until saveBrokerPayload captures a component.
   BrokerPayloadView payload{};
 
   // Decode message
@@ -1241,8 +1240,7 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
 #endif
   // Attempt to publish the signal message to the broker
   WS_DEBUG_PRINTLN("Publishing signal message to broker...");
-  bool published = Ws->_mqttV2->publish(Ws->_topicD2b, msgBuf, szMessageBuf, 1);
-  if (!published) {
+  if (!Ws->_mqttV2->publish(Ws->_topicD2b, msgBuf, szMessageBuf, 1)) {
     WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B publish failed size=");
     WS_DEBUG_PRINTVAR((uint32_t)szMessageBuf);
     printD2bTag(which_payload);
