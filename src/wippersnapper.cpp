@@ -534,6 +534,42 @@ static bool decodeBrokerPayload(pb_istream_t *stream,
 }
 
 /*!
+    @brief Handles a payload received in the shared MQTT buffer.
+    @details Check-in stores its own copy. Other handlers receive a temporary
+             copy because publishing can receive another MQTT message.
+    @param stream Encoded component payload in the MQTT receive buffer.
+    @param tag Component field tag from the decoded envelope.
+    @return True if the component handled the payload, false otherwise.
+*/
+static bool handleBrokerPayload(pb_istream_t *stream, pb_size_t tag) {
+  if (tag == ws_signal_BrokerToDevice_checkin_tag)
+    return handleCheckinResponse(stream);
+
+  const size_t size = stream->bytes_left;
+  uint8_t *buffer = nullptr;
+  if (size != 0) {
+#if defined(ARDUINO_ARCH_ESP32)
+    buffer = (uint8_t *)ps_malloc(size);
+#endif
+    if (buffer == nullptr)
+      buffer = (uint8_t *)malloc(size);
+    if (buffer == nullptr)
+      PB_RETURN_ERROR(stream, "unable to allocate payload buffer");
+    if (!pb_read(stream, buffer, size)) {
+      free(buffer);
+      return false;
+    }
+  }
+
+  pb_istream_t payload_stream = pb_istream_from_buffer(buffer, size);
+  bool handled = dispatchBrokerPayload(&payload_stream, tag);
+  if (payload_stream.errmsg != nullptr)
+    PB_SET_ERROR(stream, payload_stream.errmsg);
+  free(buffer);
+  return handled;
+}
+
+/*!
     @brief    Called when client receives a message published across the
                 Adafruit IO MQTT /ws-b2d/ "signal topic".
     @param    data
@@ -589,39 +625,9 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   if (payload_tag == 0)
     return;
 
-  // The MQTT subscription buffer can be overwritten by a nested callback
-  // while a handler publishes. Own only the selected encoded payload.
-  const size_t payload_size = payload_stream.bytes_left;
-  uint8_t *owned = nullptr;
-  const bool is_checkin = payload_tag == ws_signal_BrokerToDevice_checkin_tag;
-  // StoreResponse() already copies check-in bytes without reading MQTT or
-  // publishing. Let it own that copy directly instead of allocating twice.
-  if (!is_checkin) {
-    if (payload_size != 0) {
-#if defined(ARDUINO_ARCH_ESP32)
-      owned = static_cast<uint8_t *>(ps_malloc(payload_size));
-#endif
-      if (owned == nullptr)
-        owned = static_cast<uint8_t *>(malloc(payload_size));
-      if (owned == nullptr) {
-        WS_DEBUG_PRINTLN("[mqtt] RX ERROR: unable to allocate owned payload");
-        return;
-      }
-      if (!pb_read(&payload_stream, owned, payload_size)) {
-        free(owned);
-        WS_DEBUG_PRINTLN("[mqtt] RX ERROR: unable to copy payload");
-        return;
-      }
-    }
-    payload_stream = pb_istream_from_buffer(owned, payload_size);
-  }
-  const bool dispatched = dispatchBrokerPayload(&payload_stream, payload_tag);
-  if (!is_checkin) {
-    free(owned);
-  }
-  if (!dispatched) {
+  if (!handleBrokerPayload(&payload_stream, payload_tag)) {
     if (payload_stream.errmsg != nullptr) {
-      WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D payload decode failed: ");
+      WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D payload failed: ");
       WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&payload_stream));
       return;
     }
