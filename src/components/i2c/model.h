@@ -63,13 +63,26 @@ public:
   /// Small stack context; only its arrays allocate heap. The controller calls
   /// beginProbe/endProbe. Destruction is a fallback for an early return.
   struct ProbeContext {
+    /// @brief Creates an unbound probe context without allocating buffers.
     ProbeContext() = default;
+    /// @brief Ends the probe if this context is still bound to a model.
     ~ProbeContext();
-    ProbeContext(const ProbeContext &) = delete;
-    ProbeContext &operator=(const ProbeContext &) = delete;
+    /**
+     * @brief Probe contexts cannot be copied.
+     * @param other Context that would otherwise be copied.
+     */
+    ProbeContext(const ProbeContext &other) = delete;
+    /**
+     * @brief Probe contexts cannot be assigned.
+     * @param other Context that would otherwise be assigned.
+     * @return Assignment is disabled.
+     */
+    ProbeContext &operator=(const ProbeContext &other) = delete;
 
   private:
+    /// @cond INTERNAL
     friend class I2cModel;
+    /// @endcond
     struct FoundAddressesCtx {
       uint8_t addresses[MAX_PROBE_ADDRESSES];
       size_t count;
