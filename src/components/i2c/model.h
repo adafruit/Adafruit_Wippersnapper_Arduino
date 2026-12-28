@@ -60,8 +60,8 @@ class I2cModel {
 public:
   I2cModel();
   ~I2cModel();
-  // Small stack context; only its arrays allocate heap. The controller calls
-  // beginProbe/endProbe. Destruction is a fallback for an early return.
+  /// Small stack context; only its arrays allocate heap. The controller calls
+  /// beginProbe/endProbe. Destruction is a fallback for an early return.
   struct ProbeContext {
     ProbeContext() = default;
     ~ProbeContext();
@@ -86,17 +86,57 @@ public:
     bool prepared = false;
   };
 
+  /**
+   * @brief Binds a probe context and installs request decoding callbacks.
+   * @param buffers Context that owns the probe buffers.
+   * @param request Probe request to configure.
+   * @return False if request is null, a probe is active, or buffers is bound.
+   */
   bool beginProbe(ProbeContext &buffers, ws_i2c_Probe *request);
+
+  /// Clears probe callbacks, releases buffers, and detaches the active context.
   void endProbe();
+  /**
+   * @brief Allocates result buffers and initializes the probe response.
+   * @return False if no probe is active or allocation fails.
+   */
   bool prepareProbeResults();
+
+  /**
+   * @brief Checks whether allocation failed during the active probe.
+   * @return True if the active probe recorded an allocation failure.
+   */
   bool probeAllocationFailed() const;
+  /// @return Decoded address spaces, or nullptr if none are allocated.
   ws_i2c_AddressSpace *GetProbeAddressSpaces();
+
+  /// @return Number of decoded address spaces, or zero if no probe is active.
   size_t GetProbeAddressSpacesCount() const;
+
+  /// @return Decoded probe addresses, or nullptr if none are allocated.
   uint32_t *GetProbeAddresses();
+
+  /// @return Number of decoded addresses, or zero if no probe is active.
   size_t GetProbeAddressesCount() const;
+  /// @return Next result slot, or nullptr if unprepared or full.
   ws_i2c_AddressSpaceResult *GetNextProbedResult();
+
+  /**
+   * @param idx Address-space index.
+   * @return Found-address buffer, or nullptr if unprepared or out of range.
+   */
   uint8_t *GetFoundAddressBuf(size_t idx);
+
+  /**
+   * @param idx Address-space index.
+   * @return Found-address count pointer, or nullptr if unprepared or out of range.
+   */
   size_t *GetFoundAddressCount(size_t idx);
+
+  /**
+   * @brief Installs result encoding callbacks and calculates encoded size.
+   * @return True if the probe is prepared and size calculation succeeds.
+   */
   bool EncodeProbed();
 
   // Decoders
