@@ -59,11 +59,8 @@ class I2cModel {
 public:
   I2cModel();
   ~I2cModel();
-  /**
-   * @brief Stack context owning the heap buffers for one probe.
-   * The controller calls beginProbe/endProbe. Destruction also ends an active
-   * probe, releasing its buffers if the controller returns early.
-   */
+  /// Small stack context; only its arrays allocate heap. The controller calls
+  /// beginProbe/endProbe. Destruction is a fallback for an early return.
   struct ProbeContext {
     /// @brief Creates an unbound probe context without allocating buffers.
     ProbeContext() = default;
@@ -102,66 +99,55 @@ public:
   };
 
   /**
-   * @brief Binds a probe context and installs request decode callbacks.
-   * @param buffers Context that must remain alive until endProbe.
-   * @param request Probe request whose callbacks will populate the context.
-   * @return True if bound; false for a null request or an already bound context
-   * or model.
+   * @brief Binds a probe context and installs request decoding callbacks.
+   * @param buffers Context that owns the probe buffers.
+   * @param request Probe request to configure.
+   * @return False if request is null, a probe is active, or buffers is bound.
    */
   bool beginProbe(ProbeContext &buffers, ws_i2c_Probe *request);
-  /// @brief Clears response callbacks, frees probe buffers, and unbinds
-  /// context.
+
+  /// Clears probe callbacks, releases buffers, and detaches the active context.
   void endProbe();
   /**
-   * @brief Allocates and clears result buffers for the decoded address spaces.
-   * @return True if ready; false if no probe is active or allocation fails.
+   * @brief Allocates result buffers and initializes the probe response.
+   * @return False if no probe is active or allocation fails.
    */
   bool prepareProbeResults();
+
   /**
-   * @brief Reports allocation failures during the active probe.
-   * @return True if a probe buffer allocation failed.
+   * @brief Checks whether allocation failed during the active probe.
+   * @return True if the active probe recorded an allocation failure.
    */
   bool probeAllocationFailed() const;
-  /**
-   * @brief Gets the decoded address spaces for the active probe.
-   * @return Borrowed array, or nullptr if no buffer exists.
-   */
+  /// @return Decoded address spaces, or nullptr if none are allocated.
   ws_i2c_AddressSpace *GetProbeAddressSpaces();
-  /**
-   * @brief Gets the number of decoded address spaces.
-   * @return Address space count, or zero if no probe is active.
-   */
+
+  /// @return Number of decoded address spaces, or zero if no probe is active.
   size_t GetProbeAddressSpacesCount() const;
-  /**
-   * @brief Gets the decoded addresses to probe.
-   * @return Borrowed array, or nullptr if no buffer exists.
-   */
+
+  /// @return Decoded probe addresses, or nullptr if none are allocated.
   uint32_t *GetProbeAddresses();
-  /**
-   * @brief Gets the number of decoded probe addresses.
-   * @return Address count, or zero if no probe is active.
-   */
+
+  /// @return Number of decoded addresses, or zero if no probe is active.
   size_t GetProbeAddressesCount() const;
-  /**
-   * @brief Reserves the next address space result in the probe response.
-   * @return Result slot, or nullptr if unprepared or all slots are used.
-   */
+  /// @return Next result slot, or nullptr if unprepared or full.
   ws_i2c_AddressSpaceResult *GetNextProbedResult();
+
   /**
-   * @brief Gets storage for addresses found in one address space.
-   * @param idx Address space index.
-   * @return Borrowed buffer, or nullptr if unprepared or out of range.
+   * @param idx Address-space index.
+   * @return Found-address buffer, or nullptr if unprepared or out of range.
    */
   uint8_t *GetFoundAddressBuf(size_t idx);
+
   /**
-   * @brief Gets the mutable count of found addresses in one address space.
-   * @param idx Address space index.
-   * @return Borrowed count, or nullptr if unprepared or out of range.
+   * @param idx Address-space index.
+   * @return Found-address count pointer, or nullptr if unprepared or out of range.
    */
   size_t *GetFoundAddressCount(size_t idx);
+
   /**
-   * @brief Installs found-address encoding callbacks and sizes the response.
-   * @return True if the prepared response can be encoded.
+   * @brief Installs result encoding callbacks and calculates encoded size.
+   * @return True if the probe is prepared and size calculation succeeds.
    */
   bool EncodeProbed();
 
