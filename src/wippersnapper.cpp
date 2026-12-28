@@ -511,21 +511,10 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
   return pb_read(stream, nullptr, stream->bytes_left);
 }
 
-/**
- * @brief Borrowed view of an encoded component in the MQTT subscription buffer.
- * Used synchronously before cbBrokerToDevice returns; no decoded-envelope
- * pointers escape.
- */
-struct BrokerPayloadView {
-  pb_istream_t stream; ///< Stream over the encoded component payload.
-  pb_size_t tag = 0; ///< Component field tag, or zero if no payload was saved.
-};
-
-static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
+static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *,
                               void **arg) {
-  auto *payload = static_cast<BrokerPayloadView *>(*arg);
-  payload->stream = *stream;
-  payload->tag = field->tag;
+  pb_istream_t *payload_stream = (pb_istream_t *)*arg;
+  *payload_stream = *stream;
   // Consume this submessage without executing its component. For repeated
   // oneof fields, retain the last payload, matching protobuf oneof semantics.
   return pb_read(stream, nullptr, stream->bytes_left);
@@ -533,11 +522,15 @@ static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
 
 // Decode the outer envelope separately before component dispatch.
 static bool decodeBrokerPayload(pb_istream_t *stream,
-                                BrokerPayloadView *payload) {
+                                pb_istream_t *payload_stream,
+                                pb_size_t *payload_tag) {
   ws_signal_BrokerToDevice envelope = ws_signal_BrokerToDevice_init_default;
   envelope.cb_payload.funcs.decode = saveBrokerPayload;
-  envelope.cb_payload.arg = payload;
-  return pb_decode(stream, ws_signal_BrokerToDevice_fields, &envelope);
+  envelope.cb_payload.arg = payload_stream;
+  if (!pb_decode(stream, ws_signal_BrokerToDevice_fields, &envelope))
+    return false;
+  *payload_tag = envelope.which_payload;
+  return true;
 }
 
 /*!
@@ -580,27 +573,27 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   }
   WS_PRINTER.println();
 #endif
-  // Empty view; this does not allocate storage for the payload bytes.
-  // tag stays zero until saveBrokerPayload captures a component.
-  BrokerPayloadView payload{};
+  // Borrowed stream over MQTT bytes; zero tag means no component payload.
+  pb_istream_t payload_stream{};
+  pb_size_t payload_tag = 0;
 
   // Decode message
   pb_istream_t istream = pb_istream_from_buffer((uint8_t *)data, len);
-  if (!decodeBrokerPayload(&istream, &payload)) {
+  if (!decodeBrokerPayload(&istream, &payload_stream, &payload_tag)) {
     WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D decode failed (len=");
     WS_DEBUG_PRINTVAR((uint32_t)len);
     WS_DEBUG_PRINT("): ");
     WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&istream));
     return;
   }
-  if (payload.tag == 0)
+  if (payload_tag == 0)
     return;
 
   // The MQTT subscription buffer can be overwritten by a nested callback
   // while a handler publishes. Own only the selected encoded payload.
-  const size_t payload_size = payload.stream.bytes_left;
+  const size_t payload_size = payload_stream.bytes_left;
   uint8_t *owned = nullptr;
-  const bool is_checkin = payload.tag == ws_signal_BrokerToDevice_checkin_tag;
+  const bool is_checkin = payload_tag == ws_signal_BrokerToDevice_checkin_tag;
   // StoreResponse() already copies check-in bytes without reading MQTT or
   // publishing. Let it own that copy directly instead of allocating twice.
   if (!is_checkin) {
@@ -614,26 +607,26 @@ void cbBrokerToDevice(char *data, uint16_t len) {
         WS_DEBUG_PRINTLN("[mqtt] RX ERROR: unable to allocate owned payload");
         return;
       }
-      if (!pb_read(&payload.stream, owned, payload_size)) {
+      if (!pb_read(&payload_stream, owned, payload_size)) {
         free(owned);
         WS_DEBUG_PRINTLN("[mqtt] RX ERROR: unable to copy payload");
         return;
       }
     }
-    payload.stream = pb_istream_from_buffer(owned, payload_size);
+    payload_stream = pb_istream_from_buffer(owned, payload_size);
   }
-  const bool dispatched = dispatchBrokerPayload(&payload.stream, payload.tag);
+  const bool dispatched = dispatchBrokerPayload(&payload_stream, payload_tag);
   if (!is_checkin) {
     free(owned);
   }
   if (!dispatched) {
-    if (payload.stream.errmsg != nullptr) {
+    if (payload_stream.errmsg != nullptr) {
       WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D payload decode failed: ");
-      WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&payload.stream));
+      WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&payload_stream));
       return;
     }
     WS_DEBUG_PRINT("[mqtt] B2D decode ok, request failed (tag=");
-    WS_DEBUG_PRINTVAR(payload.tag);
+    WS_DEBUG_PRINTVAR(payload_tag);
     WS_DEBUG_PRINTLN(")");
     return;
   }
