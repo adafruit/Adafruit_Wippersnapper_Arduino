@@ -129,7 +129,8 @@ public:
 
   /**
    * @param idx Address-space index.
-   * @return Found-address count pointer, or nullptr if unprepared or out of range.
+   * @return Found-address count pointer, or nullptr if unprepared or out of
+   * range.
    */
   size_t *GetFoundAddressCount(size_t idx);
 
