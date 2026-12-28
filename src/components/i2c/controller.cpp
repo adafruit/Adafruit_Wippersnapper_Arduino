@@ -644,13 +644,13 @@ bool I2cController::Router(pb_istream_t *stream) {
     res = Handle_Probe(&saved_stream);
     break;
   case ws_i2c_B2D_add_tag:
-    res = DecodeAndHandleAdd(&saved_stream);
+    res = Handle_Add(&saved_stream);
     break;
   case ws_i2c_B2D_remove_tag:
     res = Handle_Remove(&b2d.payload.remove);
     break;
   case ws_i2c_B2D_modify_tag:
-    res = DecodeAndHandleModify(&saved_stream);
+    res = Handle_Modify(&saved_stream);
     break;
   default:
     WS_DEBUG_PRINTLN("[i2c] WARNING: Unsupported I2C payload");
@@ -661,8 +661,15 @@ bool I2cController::Router(pb_istream_t *stream) {
   return res;
 }
 
-// Decode Add/Modify requests separately from the router.
-bool I2cController::DecodeAndHandleAdd(pb_istream_t *stream) {
+/*!
+    @brief Decodes and handles Add separately from Router.
+    @details Keeps the decoded Add local out of Router's stack frame so other
+             routes, especially Probe, do not carry its stack cost. This reduces
+             stack pressure on the ESP8266 during nested protobuf decoding.
+    @param stream I2C B2D stream containing the Add request.
+    @return True if decoding and handling succeeded, false otherwise.
+*/
+bool I2cController::Handle_Add(pb_istream_t *stream) {
   // Decode standalone so nanopb's oneof initialization cannot clear callbacks.
   ws_i2c_Add add = ws_i2c_Add_init_zero;
   _i2c_model->SetupAddDecodeCallbacks(&add);
@@ -675,7 +682,15 @@ bool I2cController::DecodeAndHandleAdd(pb_istream_t *stream) {
   return Handle_Add(&add);
 }
 
-bool I2cController::DecodeAndHandleModify(pb_istream_t *stream) {
+/*!
+    @brief Decodes and handles Modify separately from Router.
+    @details Keeps the decoded Modify local out of Router's stack frame so other
+             routes, especially Probe, do not carry its stack cost. This reduces
+             stack pressure on the ESP8266 during nested protobuf decoding.
+    @param stream I2C B2D stream containing the Modify request.
+    @return True if decoding and handling succeeded, false otherwise.
+*/
+bool I2cController::Handle_Modify(pb_istream_t *stream) {
   // The nested Add settings use the same standalone decoding as an Add request.
   ws_i2c_Modify modify = ws_i2c_Modify_init_zero;
   _i2c_model->SetupAddDecodeCallbacks(&modify.add);
@@ -917,7 +932,6 @@ bool I2cController::Handle_Add(ws_i2c_Add *msg) {
     @returns  True if probe completed and results published, False otherwise.
 */
 bool I2cController::Handle_Probe(pb_istream_t *stream) {
-  WS_HEAP_LOG("probe: before request decode");
   I2cModel::ProbeContext buffers; // Stack owner; scan arrays live on the heap.
   // address_spaces/addresses are nanopb *callback* fields inside the ws_i2c_B2D
   // `payload` oneof. nanopb zeroes the oneof member when it first sets the
@@ -942,7 +956,6 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
     return false;
   }
 
-  WS_HEAP_LOG("probe: request buffers allocated");
   ws_i2c_AddressSpace *spaces = _i2c_model->GetProbeAddressSpaces();
   size_t spaces_count = _i2c_model->GetProbeAddressSpacesCount();
   // (A) debug: confirms the repeated address_spaces callback actually populated
@@ -957,8 +970,6 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
         ws_i2c_Descriptor{}, "Not enough memory for I2C probe results!");
     return false;
   }
-
-  WS_HEAP_LOG("probe: result buffers allocated");
 
   for (size_t i = 0; i < spaces_count; i++) {
     ws_i2c_AddressSpaceResult *result = _i2c_model->GetNextProbedResult();
@@ -1002,10 +1013,8 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
     WS_DEBUG_PRINTLN(" devices.");
   }
 
-  WS_HEAP_LOG("probe: before publish");
   bool published = publishProbed();
   _i2c_model->endProbe();
-  WS_HEAP_LOG("probe: buffers freed");
   if (!published) {
     Ws->error_handler->publishComponentError(
         ws_i2c_Descriptor{}, "Failed to publish Probed results!");

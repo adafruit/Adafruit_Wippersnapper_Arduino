@@ -71,61 +71,6 @@
 #define WS_FREE_HEAP() ((uint32_t)0) ///< Free heap unsupported on this arch
 #endif
 
-// Opt-in ESP runtime measurements; logging performs no allocations.
-#ifndef WS_DEBUG_HEAP
-#define WS_DEBUG_HEAP 0
-#endif
-
-#if defined(ARDUINO_ARCH_ESP32) && WS_DEBUG_HEAP
-#include <esp_heap_caps.h>
-#endif
-
-#if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) &&          \
-    WS_DEBUG_HEAP
-#include <Arduino.h>
-static inline void ws_heap_log(const __FlashStringHelper *stage) {
-  // Sample before serial output. These checkpoints are not a heap low-water
-  // mark.
-#if defined(ARDUINO_ARCH_ESP32)
-  const uint32_t free_bytes =
-      heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  const uint32_t largest =
-      heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  const uint32_t psram_free =
-      heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  const uint32_t psram_largest =
-      heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-#else
-  const uint32_t free_bytes = WS_FREE_HEAP();
-#if defined(UMM_INFO)
-  const uint32_t largest = ESP.getMaxFreeBlockSize();
-#endif
-#endif
-  WS_PRINTER.print(F("[heap] "));
-  WS_PRINTER.print(stage);
-  WS_PRINTER.print(F(" free="));
-  WS_PRINTER.print(free_bytes);
-#if defined(ARDUINO_ARCH_ESP32)
-  WS_PRINTER.print(F(" internal_max="));
-  WS_PRINTER.print(largest);
-  WS_PRINTER.print(F(" psram_free="));
-  WS_PRINTER.print(psram_free);
-  WS_PRINTER.print(F(" psram_max="));
-  WS_PRINTER.println(psram_largest);
-#elif defined(UMM_INFO)
-  WS_PRINTER.print(F(" max="));
-  WS_PRINTER.println(largest);
-#else
-  WS_PRINTER.println(F(" max=unavailable"));
-#endif
-}
-#define WS_HEAP_LOG(stage) ws_heap_log(F(stage))
-#else
-#define WS_HEAP_LOG(stage)                                                     \
-  do {                                                                         \
-  } while (0)
-#endif
-
 #define WS_DELAY_WITH_WDT(timeout)                                             \
   {                                                                            \
     unsigned long start = millis();                                            \
