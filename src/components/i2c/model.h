@@ -15,18 +15,18 @@
  */
 #ifndef WS_I2C_MODEL_H
 #define WS_I2C_MODEL_H
+#include <Adafruit_Sensor.h>
 #include <memory>
 #include <nanopb/pb_decode.h>
 #include <nanopb/pb_encode.h>
-#include <protos/i2c.pb.h>
-#include <Adafruit_Sensor.h>
 #include <protos/display.pb.h>
+#include <protos/i2c.pb.h>
 
-#define MAX_PROBE_SPACES 16    ///< Maximum address spaces in one probe
+#define MAX_PROBE_SPACES 16     ///< Maximum address spaces in one probe
 #define MAX_PROBE_ADDRESSES 112 ///< Maximum addresses in one probe
 #define MAX_DEVICE_EVENTS 16 ///< Maximum number of SensorEvents within I2cEvent
-#define MAX_I2C_SETTINGS 8      ///< Maximum settings per I2C device
-#define MAX_SETTING_KEY_LEN 32  ///< Maximum length of a setting key string
+#define MAX_I2C_SETTINGS 8   ///< Maximum settings per I2C device
+#define MAX_SETTING_KEY_LEN 32 ///< Maximum length of a setting key string
 // MAX_SETTING_STR_LEN must match ws.config.Value.str_value max_size in
 // Wippersnapper_Protobuf proto/wippersnapper/config.options.
 #define MAX_SETTING_STR_LEN 32 ///< Maximum length of a setting string value

@@ -444,8 +444,8 @@ size_t I2cModel::GetProbeAddressesCount() const {
   return _probe ? _probe->addresses_count : 0;
 }
 
-bool I2cModel::cbDecodeAddressSpace(pb_istream_t *stream,
-                                   const pb_field_t *, void **arg) {
+bool I2cModel::cbDecodeAddressSpace(pb_istream_t *stream, const pb_field_t *,
+                                    void **arg) {
   auto *model = static_cast<I2cModel *>(*arg);
   auto *probe = model->_probe;
   if (!probe)
@@ -455,8 +455,8 @@ bool I2cModel::cbDecodeAddressSpace(pb_istream_t *stream,
   ws_i2c_AddressSpace space = ws_i2c_AddressSpace_init_zero;
   if (!pb_decode(stream, ws_i2c_AddressSpace_fields, &space))
     return false;
-  if (!growBuffer(probe->spaces, probe->spaces_capacity,
-                  probe->spaces_count, MAX_PROBE_SPACES)) {
+  if (!growBuffer(probe->spaces, probe->spaces_capacity, probe->spaces_count,
+                  MAX_PROBE_SPACES)) {
     probe->allocation_failed = true;
     return false;
   }
@@ -465,7 +465,7 @@ bool I2cModel::cbDecodeAddressSpace(pb_istream_t *stream,
 }
 
 bool I2cModel::cbDecodeAddress(pb_istream_t *stream, const pb_field_t *,
-                              void **arg) {
+                               void **arg) {
   auto *model = static_cast<I2cModel *>(*arg);
   auto *probe = model->_probe;
   if (!probe)
@@ -492,8 +492,8 @@ bool I2cModel::prepareProbeResults() {
   memset(&_msg_i2c_d2b, 0, sizeof(_msg_i2c_d2b));
   _probe->found.reset();
   if (_probe->spaces_count) {
-    _probe->found.reset(new (std::nothrow)
-        ProbeContext::FoundAddressesCtx[_probe->spaces_count]());
+    _probe->found.reset(new (
+        std::nothrow) ProbeContext::FoundAddressesCtx[_probe->spaces_count]());
     if (!_probe->found) {
       _probe->allocation_failed = true;
       return false;
@@ -514,17 +514,19 @@ ws_i2c_AddressSpaceResult *I2cModel::GetNextProbedResult() {
 
 uint8_t *I2cModel::GetFoundAddressBuf(size_t idx) {
   return _probe && _probe->prepared && idx < _probe->spaces_count
-             ? _probe->found[idx].addresses : nullptr;
+             ? _probe->found[idx].addresses
+             : nullptr;
 }
 
 size_t *I2cModel::GetFoundAddressCount(size_t idx) {
   return _probe && _probe->prepared && idx < _probe->spaces_count
-             ? &_probe->found[idx].count : nullptr;
+             ? &_probe->found[idx].count
+             : nullptr;
 }
 
 bool I2cModel::cbEncodeFoundAddresses(pb_ostream_t *stream,
-                                     const pb_field_t *field,
-                                     void *const *arg) {
+                                      const pb_field_t *field,
+                                      void *const *arg) {
   auto *ctx = static_cast<ProbeContext::FoundAddressesCtx *>(*arg);
   if (ctx->count > MAX_PROBE_ADDRESSES)
     return false;

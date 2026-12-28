@@ -26,14 +26,13 @@
       @param    driver_name
                   The i2c driver's name.
 */
-using FnCreateI2CSensorDriver =
-    drvBase *(*)(TwoWire *, uint16_t, uint32_t, const char *);
+using FnCreateI2CSensorDriver = drvBase *(*)(TwoWire *, uint16_t, uint32_t,
+                                             const char *);
 
 struct I2cSensorFactoryEntry {
   char name[DRV_BASE_NAME_LEN];   ///< Driver name, stored inline in flash.
   FnCreateI2CSensorDriver create; ///< Driver constructor.
 };
-
 
 // Factory for creating a new I2C SENSOR drivers
 // NOTE: When you add a new SENSOR driver, make sure to add it to the factory!
@@ -523,7 +522,6 @@ static const I2cSensorFactoryEntry I2cFactorySensor[] PROGMEM = {
        return new drvVl6180x(i2c, addr, mux_channel, driver_name);
      }}}; ///< I2C driver factory
 
-
 /*!
     @brief  Creates an I2C driver by name
     @param    driver_name
@@ -667,8 +665,8 @@ bool I2cController::DecodeAndHandleAdd(pb_istream_t *stream) {
   // Decode standalone so nanopb's oneof initialization cannot clear callbacks.
   ws_i2c_Add add = ws_i2c_Add_init_zero;
   _i2c_model->SetupAddDecodeCallbacks(&add);
-  if (!ws_pb_decode_oneof_submsg(stream, ws_i2c_B2D_add_tag,
-                                ws_i2c_Add_fields, &add)) {
+  if (!ws_pb_decode_oneof_submsg(stream, ws_i2c_B2D_add_tag, ws_i2c_Add_fields,
+                                 &add)) {
     Ws->error_handler->publishComponentError(
         add.descriptor, "Failed to decode I2C add message settings!");
     return false;
@@ -681,7 +679,7 @@ bool I2cController::DecodeAndHandleModify(pb_istream_t *stream) {
   ws_i2c_Modify modify = ws_i2c_Modify_init_zero;
   _i2c_model->SetupAddDecodeCallbacks(&modify.add);
   if (!ws_pb_decode_oneof_submsg(stream, ws_i2c_B2D_modify_tag,
-                                ws_i2c_Modify_fields, &modify)) {
+                                 ws_i2c_Modify_fields, &modify)) {
     Ws->error_handler->publishComponentError(
         modify.add.descriptor, "Failed to decode I2C modify message!");
     return false;
@@ -928,8 +926,8 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
   // callbacks survive.
   ws_i2c_Probe probe = ws_i2c_Probe_init_zero;
   if (!_i2c_model->beginProbe(buffers, &probe)) {
-    Ws->error_handler->publishComponentError(
-        ws_i2c_Descriptor{}, "An I2C probe is already active!");
+    Ws->error_handler->publishComponentError(ws_i2c_Descriptor{},
+                                             "An I2C probe is already active!");
     return false;
   }
   if (!ws_pb_decode_oneof_submsg(stream, ws_i2c_B2D_probe_tag,
@@ -938,8 +936,8 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
     _i2c_model->endProbe();
     Ws->error_handler->publishComponentError(
         ws_i2c_Descriptor{}, allocation_failed
-            ? "Not enough memory for I2C probe!"
-            : "Failed to decode Probe message!");
+                                 ? "Not enough memory for I2C probe!"
+                                 : "Failed to decode Probe message!");
     return false;
   }
 

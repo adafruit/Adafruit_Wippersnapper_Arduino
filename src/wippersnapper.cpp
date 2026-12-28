@@ -60,8 +60,7 @@ wippersnapper::wippersnapper()
       _i2c_controller(nullptr), _uart_controller(nullptr),
       _pixels_controller(nullptr), _pwm_controller(nullptr),
       _servo_controller(nullptr), _telemetry_controller(nullptr), _wdt(nullptr),
-      _device_uidV2(nullptr), _mqtt_client_id(nullptr) {
-}
+      _device_uidV2(nullptr), _mqtt_client_id(nullptr) {}
 
 /*!
     @brief    Registers this instance as the global Ws pointer and
@@ -533,14 +532,16 @@ static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
 }
 
 // Decode the outer envelope separately before component dispatch.
-static bool decodeBrokerPayload(pb_istream_t *stream, BrokerPayloadView *payload) {
+static bool decodeBrokerPayload(pb_istream_t *stream,
+                                BrokerPayloadView *payload) {
   ws_signal_BrokerToDevice envelope = ws_signal_BrokerToDevice_init_default;
   envelope.cb_payload.funcs.decode = saveBrokerPayload;
   envelope.cb_payload.arg = payload;
   return pb_decode(stream, ws_signal_BrokerToDevice_fields, &envelope);
 }
 
-#if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) && WS_DEBUG_HEAP
+#if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) &&          \
+    WS_DEBUG_HEAP
 // Scope cleanup keeps the depth accurate on every callback return path.
 static unsigned mqttCallbackDepth = 0;
 struct MqttHeapTrace {
@@ -570,7 +571,8 @@ struct MqttHeapTrace {
                 Length of data received from MQTT broker.
 */
 void cbBrokerToDevice(char *data, uint16_t len) {
-#if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) && WS_DEBUG_HEAP
+#if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) &&          \
+    WS_DEBUG_HEAP
   MqttHeapTrace heap_trace(len);
 #endif
   WS_DEBUG_PRINTLN("=> New B2D message!");
@@ -629,14 +631,15 @@ void cbBrokerToDevice(char *data, uint16_t len) {
     WS_HEAP_LOG("rx: checkin uses StoreResponse, no temporary copy");
   } else {
     WS_HEAP_LOG("rx: before payload allocation");
-  #if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) && WS_DEBUG_HEAP
+#if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) &&          \
+    WS_DEBUG_HEAP
     WS_PRINTER.print(F("[heap] inner payload bytes="));
     WS_PRINTER.println((uint32_t)payload_size);
-  #endif
+#endif
     if (payload_size != 0) {
-  #if defined(ARDUINO_ARCH_ESP32)
+#if defined(ARDUINO_ARCH_ESP32)
       owned = static_cast<uint8_t *>(ps_malloc(payload_size));
-  #endif
+#endif
       if (owned == nullptr)
         owned = static_cast<uint8_t *>(malloc(payload_size));
       if (owned == nullptr) {
