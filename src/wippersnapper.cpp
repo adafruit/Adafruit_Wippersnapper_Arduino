@@ -511,8 +511,20 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
   return pb_read(stream, nullptr, stream->bytes_left);
 }
 
-static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *,
+/*!
+    @brief Saves a stream over the inner payload without handling it yet.
+    @details Copies stream metadata, not payload bytes. Deferring handling lets
+             decodeBrokerPayload return and release the outer envelope's stack
+             storage before the component runs. The saved stream borrows MQTT
+             bytes until handleBrokerPayload copies or stores them.
+    @param stream Input stream containing the encoded component payload.
+    @param field Protobuf field descriptor, unused by this callback.
+    @param arg Pointer to the caller's pb_istream_t output pointer.
+    @return True if the submessage was consumed, false on a stream read error.
+*/
+static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
                               void **arg) {
+  (void)field;
   pb_istream_t *payload_stream = (pb_istream_t *)*arg;
   *payload_stream = *stream;
   // Consume this submessage without executing its component. For repeated
@@ -613,7 +625,8 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   pb_istream_t payload_stream{};
   pb_size_t payload_tag = 0;
 
-  // Decode message
+  // Decode only the outer envelope and capture its component stream and tag.
+  // Returning from the decoder releases the large envelope before handling.
   pb_istream_t istream = pb_istream_from_buffer((uint8_t *)data, len);
   if (!decodeBrokerPayload(&istream, &payload_stream, &payload_tag)) {
     WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D decode failed (len=");
@@ -622,15 +635,20 @@ void cbBrokerToDevice(char *data, uint16_t len) {
     WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&istream));
     return;
   }
+  // A valid envelope may contain no recognized component payload.
   if (payload_tag == 0)
     return;
 
+  // Copy or store the borrowed MQTT bytes before component handling can
+  // publish and receive another message into the same MQTT buffer.
   if (!handleBrokerPayload(&payload_stream, payload_tag)) {
+    // Allocation, copy, and decode failures carry an error on the stream.
     if (payload_stream.errmsg != nullptr) {
       WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D payload failed: ");
       WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&payload_stream));
       return;
     }
+    // No stream error: the component rejected an otherwise valid request.
     WS_DEBUG_PRINT("[mqtt] B2D decode ok, request failed (tag=");
     WS_DEBUG_PRINTVAR(payload_tag);
     WS_DEBUG_PRINTLN(")");
