@@ -662,10 +662,8 @@ bool I2cController::Router(pb_istream_t *stream) {
   return res;
 }
 
-// Keep these frames separate: inlining their message locals into Router would
-// reserve stack for Add/Modify even when routing a Probe on ESP8266.
-bool __attribute__((noinline))
-I2cController::DecodeAndHandleAdd(pb_istream_t *stream) {
+// Decode Add/Modify requests separately from the router.
+bool I2cController::DecodeAndHandleAdd(pb_istream_t *stream) {
   // Decode standalone so nanopb's oneof initialization cannot clear callbacks.
   ws_i2c_Add add = ws_i2c_Add_init_zero;
   _i2c_model->SetupAddDecodeCallbacks(&add);
@@ -920,6 +918,7 @@ bool I2cController::Handle_Add(ws_i2c_Add *msg) {
     @returns  True if probe completed and results published, False otherwise.
 */
 bool I2cController::Handle_Probe(pb_istream_t *stream) {
+  WS_HEAP_LOG("probe: before request decode");
   I2cModel::ProbeContext buffers; // Stack owner; scan arrays live on the heap.
   // address_spaces/addresses are nanopb *callback* fields inside the ws_i2c_B2D
   // `payload` oneof. nanopb zeroes the oneof member when it first sets the
@@ -944,6 +943,7 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
     return false;
   }
 
+  WS_HEAP_LOG("probe: request buffers allocated");
   ws_i2c_AddressSpace *spaces = _i2c_model->GetProbeAddressSpaces();
   size_t spaces_count = _i2c_model->GetProbeAddressSpacesCount();
   // (A) debug: confirms the repeated address_spaces callback actually populated
@@ -958,6 +958,8 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
         ws_i2c_Descriptor{}, "Not enough memory for I2C probe results!");
     return false;
   }
+
+  WS_HEAP_LOG("probe: result buffers allocated");
 
   for (size_t i = 0; i < spaces_count; i++) {
     ws_i2c_AddressSpaceResult *result = _i2c_model->GetNextProbedResult();
@@ -1001,8 +1003,10 @@ bool I2cController::Handle_Probe(pb_istream_t *stream) {
     WS_DEBUG_PRINTLN(" devices.");
   }
 
+  WS_HEAP_LOG("probe: before publish");
   bool published = publishProbed();
   _i2c_model->endProbe();
+  WS_HEAP_LOG("probe: buffers freed");
   if (!published) {
     Ws->error_handler->publishComponentError(
         ws_i2c_Descriptor{}, "Failed to publish Probed results!");

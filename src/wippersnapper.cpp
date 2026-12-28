@@ -32,6 +32,9 @@
  */
 
 #include "wippersnapper.h"
+#if defined(ARDUINO_ARCH_ESP32)
+#include <esp32-hal-psram.h>
+#endif
 
 // Build metadata from generate_ws_version.py (CI / PlatformIO); kept out of
 // wippersnapper.h so a new commit only rebuilds the files that print it
@@ -529,15 +532,34 @@ static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
   return pb_read(stream, nullptr, stream->bytes_left);
 }
 
-// Must return before component dispatch: the large envelope belongs only to
-// this frame, not to the nested component decode/scan/publish call chain.
-static bool __attribute__((noinline))
-decodeBrokerPayload(pb_istream_t *stream, BrokerPayloadView *payload) {
+// Decode the outer envelope separately before component dispatch.
+static bool decodeBrokerPayload(pb_istream_t *stream, BrokerPayloadView *payload) {
   ws_signal_BrokerToDevice envelope = ws_signal_BrokerToDevice_init_default;
   envelope.cb_payload.funcs.decode = saveBrokerPayload;
   envelope.cb_payload.arg = payload;
   return pb_decode(stream, ws_signal_BrokerToDevice_fields, &envelope);
 }
+
+#if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) && WS_DEBUG_HEAP
+// Scope cleanup keeps the depth accurate on every callback return path.
+static unsigned mqttCallbackDepth = 0;
+struct MqttHeapTrace {
+  explicit MqttHeapTrace(uint16_t bytes) {
+    ++mqttCallbackDepth;
+    WS_HEAP_LOG("rx: enter");
+    WS_PRINTER.print(F("[heap] rx bytes="));
+    WS_PRINTER.print(bytes);
+    WS_PRINTER.print(F(" depth="));
+    WS_PRINTER.println(mqttCallbackDepth);
+  }
+  ~MqttHeapTrace() {
+    WS_HEAP_LOG("rx: exit");
+    WS_PRINTER.print(F("[heap] exiting depth="));
+    WS_PRINTER.println(mqttCallbackDepth);
+    --mqttCallbackDepth;
+  }
+};
+#endif
 
 /*!
     @brief    Called when client receives a message published across the
@@ -548,6 +570,9 @@ decodeBrokerPayload(pb_istream_t *stream, BrokerPayloadView *payload) {
                 Length of data received from MQTT broker.
 */
 void cbBrokerToDevice(char *data, uint16_t len) {
+#if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) && WS_DEBUG_HEAP
+  MqttHeapTrace heap_trace(len);
+#endif
   WS_DEBUG_PRINTLN("=> New B2D message!");
   // Usable B2D payload capacity: the subscription buffer is allocated with
   // WS_MQTT_BUFFER_SZ bytes (checked in generateWSTopics()), one byte of which
@@ -590,8 +615,54 @@ void cbBrokerToDevice(char *data, uint16_t len) {
     WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&istream));
     return;
   }
-  if (payload.tag != 0 &&
-      !dispatchBrokerPayload(&payload.stream, payload.tag)) {
+  if (payload.tag == 0)
+    return;
+
+  // The MQTT subscription buffer can be overwritten by a nested callback
+  // while a handler publishes. Own only the selected encoded payload.
+  const size_t payload_size = payload.stream.bytes_left;
+  uint8_t *owned = nullptr;
+  const bool is_checkin = payload.tag == ws_signal_BrokerToDevice_checkin_tag;
+  // StoreResponse() already copies check-in bytes without reading MQTT or
+  // publishing. Let it own that copy directly instead of allocating twice.
+  if (is_checkin) {
+    WS_HEAP_LOG("rx: checkin uses StoreResponse, no temporary copy");
+  } else {
+    WS_HEAP_LOG("rx: before payload allocation");
+  #if (defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32)) && WS_DEBUG_HEAP
+    WS_PRINTER.print(F("[heap] inner payload bytes="));
+    WS_PRINTER.println((uint32_t)payload_size);
+  #endif
+    if (payload_size != 0) {
+  #if defined(ARDUINO_ARCH_ESP32)
+      owned = static_cast<uint8_t *>(ps_malloc(payload_size));
+  #endif
+      if (owned == nullptr)
+        owned = static_cast<uint8_t *>(malloc(payload_size));
+      if (owned == nullptr) {
+        WS_HEAP_LOG("rx: payload allocation failed");
+        WS_DEBUG_PRINTLN("[mqtt] RX ERROR: unable to allocate owned payload");
+        return;
+      }
+      if (!pb_read(&payload.stream, owned, payload_size)) {
+        free(owned);
+        WS_HEAP_LOG("rx: copy failed, payload freed");
+        WS_DEBUG_PRINTLN("[mqtt] RX ERROR: unable to copy payload");
+        return;
+      }
+    }
+    payload.stream = pb_istream_from_buffer(owned, payload_size);
+    WS_HEAP_LOG("rx: payload copied, before dispatch");
+  }
+  const bool dispatched = dispatchBrokerPayload(&payload.stream, payload.tag);
+  if (is_checkin) {
+    WS_HEAP_LOG("rx: checkin storage handler returned");
+  } else {
+    WS_HEAP_LOG("rx: dispatch returned, before free");
+    free(owned);
+    WS_HEAP_LOG("rx: owned payload freed");
+  }
+  if (!dispatched) {
     if (payload.stream.errmsg != nullptr) {
       WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D payload decode failed: ");
       WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&payload.stream));
@@ -1071,6 +1142,7 @@ static void printD2bTag(pb_size_t tag) {
               False otherwise.
 */
 bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
+  WS_HEAP_LOG("tx: before envelope allocation");
   WS_DEBUG_PRINTLN("=> Publishing DeviceToBroker signal message...");
 
   // The MQTT client and D2B topic must exist before anything is published
@@ -1083,6 +1155,7 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
   // Alloc memory on heap for the DeviceToBroker message
   ws_signal_DeviceToBroker *msg =
       (ws_signal_DeviceToBroker *)malloc(sizeof(ws_signal_DeviceToBroker));
+  WS_HEAP_LOG("tx: after envelope allocation attempt");
   if (msg == NULL) {
     WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B msg alloc failed size=");
     WS_DEBUG_PRINTVAR((uint32_t)sizeof(ws_signal_DeviceToBroker));
@@ -1205,7 +1278,10 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
 #endif
   // Attempt to publish the signal message to the broker
   WS_DEBUG_PRINTLN("Publishing signal message to broker...");
-  if (!Ws->_mqttV2->publish(Ws->_topicD2b, msgBuf, szMessageBuf, 1)) {
+  WS_HEAP_LOG("tx: before QoS1 publish/ACK wait");
+  bool published = Ws->_mqttV2->publish(Ws->_topicD2b, msgBuf, szMessageBuf, 1);
+  WS_HEAP_LOG("tx: after QoS1 publish/ACK wait");
+  if (!published) {
     WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B publish failed size=");
     WS_DEBUG_PRINTVAR((uint32_t)szMessageBuf);
     printD2bTag(which_payload);
@@ -1220,6 +1296,7 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
   WS_DEBUG_PRINTLNVAR((uint32_t)szMessageBuf);
   // Free the allocated message's memory
   free(msg);
+  WS_HEAP_LOG("tx: envelope freed");
   return true;
 }
 
