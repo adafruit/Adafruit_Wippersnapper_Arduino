@@ -14,8 +14,8 @@
  */
 #include "model.h"
 #include "wippersnapper.h"
+#include <cstdlib>
 #include <cstring>
-#include <new>
 
 /*!
     @brief  I2C constructor
@@ -371,26 +371,6 @@ bool I2cModel::EncodeI2cDeviceEventD2B() {
 */
 ws_i2c_Event *I2cModel::GetI2cDeviceEvent() { return &_msg_i2c_event; }
 
-namespace {
-template <typename T>
-bool growBuffer(std::unique_ptr<T[]> &buffer, size_t &capacity, size_t count,
-                size_t limit) {
-  if (count < capacity)
-    return true;
-  size_t next_capacity = capacity ? capacity * 2 : 1;
-  if (next_capacity > limit)
-    next_capacity = limit;
-  std::unique_ptr<T[]> next(new (std::nothrow) T[next_capacity]);
-  if (!next)
-    return false;
-  if (count)
-    memcpy(next.get(), buffer.get(), count * sizeof(T));
-  buffer.swap(next);
-  capacity = next_capacity;
-  return true;
-}
-} // namespace
-
 I2cModel::ProbeContext::~ProbeContext() {
   if (_model)
     _model->endProbe();
@@ -414,9 +394,12 @@ void I2cModel::endProbe() {
     return;
   // Callback pointers must be cleared before the backing arrays are freed.
   memset(&_msg_i2c_d2b, 0, sizeof(_msg_i2c_d2b));
-  _probe->spaces.reset();
-  _probe->addresses.reset();
-  _probe->found.reset();
+  free(_probe->spaces);
+  free(_probe->addresses);
+  free(_probe->found);
+  _probe->spaces = nullptr;
+  _probe->addresses = nullptr;
+  _probe->found = nullptr;
   _probe->spaces_count = _probe->spaces_capacity = 0;
   _probe->addresses_count = _probe->addresses_capacity = 0;
   _probe->allocation_failed = _probe->prepared = false;
@@ -429,7 +412,7 @@ bool I2cModel::probeAllocationFailed() const {
 }
 
 ws_i2c_AddressSpace *I2cModel::GetProbeAddressSpaces() {
-  return _probe ? _probe->spaces.get() : nullptr;
+  return _probe ? _probe->spaces : nullptr;
 }
 
 size_t I2cModel::GetProbeAddressSpacesCount() const {
@@ -437,7 +420,7 @@ size_t I2cModel::GetProbeAddressSpacesCount() const {
 }
 
 uint32_t *I2cModel::GetProbeAddresses() {
-  return _probe ? _probe->addresses.get() : nullptr;
+  return _probe ? _probe->addresses : nullptr;
 }
 
 size_t I2cModel::GetProbeAddressesCount() const {
@@ -455,10 +438,22 @@ bool I2cModel::cbDecodeAddressSpace(pb_istream_t *stream, const pb_field_t *,
   ws_i2c_AddressSpace space = ws_i2c_AddressSpace_init_zero;
   if (!pb_decode(stream, ws_i2c_AddressSpace_fields, &space))
     return false;
-  if (!growBuffer(probe->spaces, probe->spaces_capacity, probe->spaces_count,
-                  MAX_PROBE_SPACES)) {
-    probe->allocation_failed = true;
-    return false;
+  if (probe->spaces_count == probe->spaces_capacity) {
+    size_t capacity = probe->spaces_capacity ? probe->spaces_capacity * 2 : 1;
+    if (capacity > MAX_PROBE_SPACES)
+      capacity = MAX_PROBE_SPACES;
+    ws_i2c_AddressSpace *spaces =
+        (ws_i2c_AddressSpace *)malloc(capacity * sizeof(ws_i2c_AddressSpace));
+    if (!spaces) {
+      probe->allocation_failed = true;
+      return false;
+    }
+    if (probe->spaces_count)
+      memcpy(spaces, probe->spaces,
+             probe->spaces_count * sizeof(ws_i2c_AddressSpace));
+    free(probe->spaces);
+    probe->spaces = spaces;
+    probe->spaces_capacity = capacity;
   }
   probe->spaces[probe->spaces_count++] = space;
   return true;
@@ -475,10 +470,22 @@ bool I2cModel::cbDecodeAddress(pb_istream_t *stream, const pb_field_t *,
   uint32_t address = 0;
   if (!pb_decode_varint32(stream, &address))
     return false;
-  if (!growBuffer(probe->addresses, probe->addresses_capacity,
-                  probe->addresses_count, MAX_PROBE_ADDRESSES)) {
-    probe->allocation_failed = true;
-    return false;
+  if (probe->addresses_count == probe->addresses_capacity) {
+    size_t capacity =
+        probe->addresses_capacity ? probe->addresses_capacity * 2 : 1;
+    if (capacity > MAX_PROBE_ADDRESSES)
+      capacity = MAX_PROBE_ADDRESSES;
+    uint32_t *addresses = (uint32_t *)malloc(capacity * sizeof(uint32_t));
+    if (!addresses) {
+      probe->allocation_failed = true;
+      return false;
+    }
+    if (probe->addresses_count)
+      memcpy(addresses, probe->addresses,
+             probe->addresses_count * sizeof(uint32_t));
+    free(probe->addresses);
+    probe->addresses = addresses;
+    probe->addresses_capacity = capacity;
   }
   probe->addresses[probe->addresses_count++] = address;
   return true;
@@ -490,14 +497,17 @@ bool I2cModel::prepareProbeResults() {
   _probe->prepared = false;
   // Remove callbacks before replacing the arrays they referenced.
   memset(&_msg_i2c_d2b, 0, sizeof(_msg_i2c_d2b));
-  _probe->found.reset();
+  free(_probe->found);
+  _probe->found = nullptr;
   if (_probe->spaces_count) {
-    _probe->found.reset(new (
-        std::nothrow) ProbeContext::FoundAddressesCtx[_probe->spaces_count]());
+    const size_t size =
+        _probe->spaces_count * sizeof(ProbeContext::FoundAddressesCtx);
+    _probe->found = (ProbeContext::FoundAddressesCtx *)malloc(size);
     if (!_probe->found) {
       _probe->allocation_failed = true;
       return false;
     }
+    memset(_probe->found, 0, size);
   }
   _msg_i2c_d2b.which_payload = ws_i2c_D2B_probed_tag;
   _probe->prepared = true;

@@ -17,6 +17,7 @@
 #include "esp_heap_caps.h"
 #include "esp_task_wdt.h"
 #include <Esp.h>
+#include <esp32-hal-psram.h>
 
 /*!
     @brief    Converts reset reason type to a C string.. This uses the mechanism
