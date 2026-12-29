@@ -436,10 +436,9 @@ bool handleCheckinResponse(pb_istream_t *stream) {
               Protobuf message's tag type.
     @returns  True if decoded and executed successfully, False otherwise.
 */
-static bool dispatchBrokerToDevice(pb_istream_t *stream,
-                                   const pb_field_t *field) {
+static bool dispatchBrokerPayload(pb_istream_t *stream, pb_size_t tag) {
   // Pass to class' router based on tag type
-  switch (field->tag) {
+  switch (tag) {
   case ws_signal_BrokerToDevice_error_tag:
     return Ws->error_handler->Router(stream);
   case ws_signal_BrokerToDevice_checkin_tag:
@@ -501,7 +500,7 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
     return false;
   }
 
-  if (dispatchBrokerToDevice(stream, field))
+  if (dispatchBrokerPayload(stream, field->tag))
     return true;
   // nanopb sets errmsg for every decoding error
   if (stream->errmsg != nullptr)
@@ -510,6 +509,76 @@ bool routeBrokerToDevice(pb_istream_t *stream, const pb_field_t *field,
     *(pb_size_t *)*arg = field->tag;
   // Skip what the component didn't read, or nanopb would decode it again
   return pb_read(stream, nullptr, stream->bytes_left);
+}
+
+/*!
+    @brief Saves a stream over the inner payload without handling it yet.
+    @details Copies stream metadata, not payload bytes. Deferring handling lets
+             decodeBrokerPayload return and release the outer envelope's stack
+             storage before the component runs. The saved stream borrows MQTT
+             bytes until handleBrokerPayload copies or stores them.
+    @param stream Input stream containing the encoded component payload.
+    @param field Protobuf field descriptor, unused by this callback.
+    @param arg Pointer to the caller's pb_istream_t output pointer.
+    @return True if the submessage was consumed, false on a stream read error.
+*/
+static bool saveBrokerPayload(pb_istream_t *stream, const pb_field_t *field,
+                              void **arg) {
+  (void)field;
+  pb_istream_t *payload_stream = (pb_istream_t *)*arg;
+  *payload_stream = *stream;
+  // Consume this submessage without executing its component. For repeated
+  // oneof fields, retain the last payload, matching protobuf oneof semantics.
+  return pb_read(stream, nullptr, stream->bytes_left);
+}
+
+// Decode the outer envelope separately before component dispatch.
+static bool decodeBrokerPayload(pb_istream_t *stream,
+                                pb_istream_t *payload_stream,
+                                pb_size_t *payload_tag) {
+  ws_signal_BrokerToDevice envelope = ws_signal_BrokerToDevice_init_default;
+  envelope.cb_payload.funcs.decode = saveBrokerPayload;
+  envelope.cb_payload.arg = payload_stream;
+  if (!pb_decode(stream, ws_signal_BrokerToDevice_fields, &envelope))
+    return false;
+  *payload_tag = envelope.which_payload;
+  return true;
+}
+
+/*!
+    @brief Handles a payload received in the shared MQTT buffer.
+    @details Check-in stores its own copy. Other handlers receive a temporary
+             copy because publishing can receive another MQTT message.
+    @param stream Encoded component payload in the MQTT receive buffer.
+    @param tag Component field tag from the decoded envelope.
+    @return True if the component handled the payload, false otherwise.
+*/
+static bool handleBrokerPayload(pb_istream_t *stream, pb_size_t tag) {
+  if (tag == ws_signal_BrokerToDevice_checkin_tag)
+    return handleCheckinResponse(stream);
+
+  const size_t size = stream->bytes_left;
+  uint8_t *buffer = nullptr;
+  if (size != 0) {
+#if defined(ARDUINO_ARCH_ESP32)
+    buffer = (uint8_t *)ps_malloc(size);
+#endif
+    if (buffer == nullptr)
+      buffer = (uint8_t *)malloc(size);
+    if (buffer == nullptr)
+      PB_RETURN_ERROR(stream, "unable to allocate payload buffer");
+    if (!pb_read(stream, buffer, size)) {
+      free(buffer);
+      return false;
+    }
+  }
+
+  pb_istream_t payload_stream = pb_istream_from_buffer(buffer, size);
+  bool handled = dispatchBrokerPayload(&payload_stream, tag);
+  if (payload_stream.errmsg != nullptr)
+    PB_SET_ERROR(stream, payload_stream.errmsg);
+  free(buffer);
+  return handled;
 }
 
 /*!
@@ -552,25 +621,36 @@ void cbBrokerToDevice(char *data, uint16_t len) {
   }
   WS_PRINTER.println();
 #endif
-  ws_signal_BrokerToDevice msg_signal = ws_signal_BrokerToDevice_init_default;
+  // Borrowed stream over MQTT bytes; zero tag means no component payload.
+  pb_istream_t payload_stream{};
+  pb_size_t payload_tag = 0;
 
-  // Configure the payload callback
-  pb_size_t rejected_tag = 0;
-  msg_signal.cb_payload.funcs.decode = routeBrokerToDevice;
-  msg_signal.cb_payload.arg = &rejected_tag;
-
-  // Decode message
+  // Decode only the outer envelope and capture its component stream and tag.
+  // Returning from the decoder releases the large envelope before handling.
   pb_istream_t istream = pb_istream_from_buffer((uint8_t *)data, len);
-  if (!pb_decode(&istream, ws_signal_BrokerToDevice_fields, &msg_signal)) {
+  if (!decodeBrokerPayload(&istream, &payload_stream, &payload_tag)) {
     WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D decode failed (len=");
     WS_DEBUG_PRINTVAR((uint32_t)len);
     WS_DEBUG_PRINT("): ");
     WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&istream));
     return;
   }
-  if (rejected_tag != 0) {
+  // A valid envelope may contain no recognized component payload.
+  if (payload_tag == 0)
+    return;
+
+  // Copy or store the borrowed MQTT bytes before component handling can
+  // publish and receive another message into the same MQTT buffer.
+  if (!handleBrokerPayload(&payload_stream, payload_tag)) {
+    // Allocation, copy, and decode failures carry an error on the stream.
+    if (payload_stream.errmsg != nullptr) {
+      WS_DEBUG_PRINT("[mqtt] RX ERROR: B2D payload failed: ");
+      WS_DEBUG_PRINTLNVAR(PB_GET_ERROR(&payload_stream));
+      return;
+    }
+    // No stream error: the component rejected an otherwise valid request.
     WS_DEBUG_PRINT("[mqtt] B2D decode ok, request failed (tag=");
-    WS_DEBUG_PRINTVAR(rejected_tag);
+    WS_DEBUG_PRINTVAR(payload_tag);
     WS_DEBUG_PRINTLN(")");
     return;
   }

@@ -166,7 +166,7 @@ ws_i2c_probe_err_t
 I2cHardware::ProbeAddresses(ws_i2c_AddressSpace *address_space,
                             uint32_t *addresses, size_t addresses_count,
                             ws_i2c_AddressSpaceResult *result,
-                            uint32_t *found_buf, size_t *found_count) {
+                            uint8_t *found_buf, size_t *found_count) {
   if (!result || !found_buf || !found_count)
     return WS_I2C_PROBE_ERR_INVALID_ARGS;
 

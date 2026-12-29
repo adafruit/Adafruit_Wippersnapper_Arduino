@@ -15,15 +15,17 @@
  */
 #ifndef WS_I2C_MODEL_H
 #define WS_I2C_MODEL_H
-#include "wippersnapper.h"
 #include <Adafruit_Sensor.h>
+#include <nanopb/pb_decode.h>
+#include <nanopb/pb_encode.h>
 #include <protos/display.pb.h>
+#include <protos/i2c.pb.h>
 
+#define MAX_PROBE_SPACES 16     ///< Maximum address spaces in one probe
+#define MAX_PROBE_ADDRESSES 112 ///< Maximum addresses in one probe
 #define MAX_DEVICE_EVENTS 16 ///< Maximum number of SensorEvents within I2cEvent
-#define MAX_PROBE_SPACES 16  ///< Maximum number of AddressSpaces in a Probe
-#define MAX_PROBE_ADDRESSES 112 ///< Maximum number of addresses to probe
-#define MAX_I2C_SETTINGS 8      ///< Maximum settings per I2C device
-#define MAX_SETTING_KEY_LEN 32  ///< Maximum length of a setting key string
+#define MAX_I2C_SETTINGS 8   ///< Maximum settings per I2C device
+#define MAX_SETTING_KEY_LEN 32 ///< Maximum length of a setting key string
 // MAX_SETTING_STR_LEN must match ws.config.Value.str_value max_size in
 // Wippersnapper_Protobuf proto/wippersnapper/config.options.
 #define MAX_SETTING_STR_LEN 32 ///< Maximum length of a setting string value
@@ -57,6 +59,99 @@ class I2cModel {
 public:
   I2cModel();
   ~I2cModel();
+  /// Small stack context; only its arrays allocate heap. The controller calls
+  /// beginProbe/endProbe. Destruction is a fallback for an early return.
+  struct ProbeContext {
+    /// @brief Creates an unbound probe context without allocating buffers.
+    ProbeContext() = default;
+    /// @brief Ends the probe if this context is still bound to a model.
+    ~ProbeContext();
+    /**
+     * @brief Probe contexts cannot be copied.
+     * @param other Context that would otherwise be copied.
+     */
+    ProbeContext(const ProbeContext &other) = delete;
+    /**
+     * @brief Probe contexts cannot be assigned.
+     * @param other Context that would otherwise be assigned.
+     * @return Assignment is disabled.
+     */
+    ProbeContext &operator=(const ProbeContext &other) = delete;
+
+  private:
+    /// @cond INTERNAL
+    friend class I2cModel;
+    /// @endcond
+    struct FoundAddressesCtx {
+      uint8_t addresses[MAX_PROBE_ADDRESSES];
+      size_t count;
+    };
+    I2cModel *_model = nullptr;
+    ws_i2c_AddressSpace *spaces = nullptr;
+    uint32_t *addresses = nullptr;
+    FoundAddressesCtx *found = nullptr;
+    size_t spaces_count = 0;
+    size_t spaces_capacity = 0;
+    size_t addresses_count = 0;
+    size_t addresses_capacity = 0;
+    bool allocation_failed = false;
+    bool prepared = false;
+  };
+
+  /**
+   * @brief Binds a probe context and installs request decoding callbacks.
+   * @param buffers Context that owns the probe buffers.
+   * @param request Probe request to configure.
+   * @return False if request is null, a probe is active, or buffers is bound.
+   */
+  bool beginProbe(ProbeContext &buffers, ws_i2c_Probe *request);
+
+  /// Clears probe callbacks, releases buffers, and detaches the active context.
+  void endProbe();
+  /**
+   * @brief Allocates result buffers and initializes the probe response.
+   * @return False if no probe is active or allocation fails.
+   */
+  bool prepareProbeResults();
+
+  /**
+   * @brief Checks whether allocation failed during the active probe.
+   * @return True if the active probe recorded an allocation failure.
+   */
+  bool probeAllocationFailed() const;
+  /// @return Decoded address spaces, or nullptr if none are allocated.
+  ws_i2c_AddressSpace *GetProbeAddressSpaces();
+
+  /// @return Number of decoded address spaces, or zero if no probe is active.
+  size_t GetProbeAddressSpacesCount() const;
+
+  /// @return Decoded probe addresses, or nullptr if none are allocated.
+  uint32_t *GetProbeAddresses();
+
+  /// @return Number of decoded addresses, or zero if no probe is active.
+  size_t GetProbeAddressesCount() const;
+  /// @return Next result slot, or nullptr if unprepared or full.
+  ws_i2c_AddressSpaceResult *GetNextProbedResult();
+
+  /**
+   * @param idx Address-space index.
+   * @return Found-address buffer, or nullptr if unprepared or out of range.
+   */
+  uint8_t *GetFoundAddressBuf(size_t idx);
+
+  /**
+   * @param idx Address-space index.
+   * @return Found-address count pointer, or nullptr if unprepared or out of
+   * range.
+   */
+  size_t *GetFoundAddressCount(size_t idx);
+
+  /**
+   * @brief Installs result encoding callbacks and calculates encoded size.
+   * @return True if the probe is prepared and size calculation succeeds.
+   */
+  bool EncodeProbed();
+
   // Decoders
   bool DecodeI2cDeviceAddReplace(pb_istream_t *stream);
   bool DecodeI2cDeviceRemove(pb_istream_t *stream);
@@ -79,8 +174,6 @@ public:
   */
   ws_i2c_Event *GetI2cDeviceEvent();
   ws_i2c_D2B *GetI2cD2B();
-  // Probe API — model owns decode/encode/storage
-  void SetupProbeDecodeCallbacks(ws_i2c_Probe *probe);
   // Settings API — decode settings from ws_i2c_Add
   void SetupAddDecodeCallbacks(ws_i2c_Add *add);
   /*!
@@ -93,48 +186,6 @@ public:
       @returns The number of decoded settings.
   */
   size_t GetDecodedSettingsCount();
-  /*!
-      @brief  Returns probe address spaces.
-      @returns Pointer to the probe address spaces array.
-  */
-  ws_i2c_AddressSpace *GetProbeAddressSpaces();
-  /*!
-      @brief  Returns probe address spaces count.
-      @returns The number of probe address spaces.
-  */
-  size_t GetProbeAddressSpacesCount();
-  /*!
-      @brief  Returns probe addresses array.
-      @returns Pointer to the probe addresses array.
-  */
-  uint32_t *GetProbeAddresses();
-  /*!
-      @brief  Returns probe addresses count.
-      @returns The number of probe addresses.
-  */
-  size_t GetProbeAddressesCount();
-  /// Clears probed results.
-  void ClearProbed();
-  /*!
-      @brief  Returns next probed result slot.
-      @returns Pointer to the next probed result.
-  */
-  ws_i2c_AddressSpaceResult *GetNextProbedResult();
-  /*!
-      @brief    Returns the found-address buffer for a given index.
-      @param    idx
-                The address space index.
-      @returns  Pointer to the found-address buffer.
-  */
-  uint32_t *GetFoundAddressBuf(size_t idx);
-  /*!
-      @brief    Returns the found-address count for a given index.
-      @param    idx
-                The address space index.
-      @returns  Pointer to the found-address count.
-  */
-  size_t *GetFoundAddressCount(size_t idx);
-  bool EncodeProbed();
   // DeviceEvent Message API
   void ClearI2cDeviceEvent();
   void SetI2cDeviceEventDeviceDescripton(const char *pin_scl,
@@ -146,25 +197,11 @@ public:
                                ws_i2c_Add_TypesEntry type_entry);
 
 private:
-  // Probe decode buffers
-  ws_i2c_AddressSpace _probe_spaces[MAX_PROBE_SPACES];
-  size_t _probe_spaces_count;
-  uint32_t _probe_addresses[MAX_PROBE_ADDRESSES];
-  size_t _probe_addresses_count;
-  // Probe results
-  ws_i2c_Probed _msg_probed;
-  struct FoundAddressesCtx {
-    uint32_t addresses[MAX_PROBE_ADDRESSES];
-    size_t count;
-  };
-  FoundAddressesCtx _found_ctx[MAX_PROBE_SPACES];
-  // Probe nanopb callbacks
-  static bool cbDecodeAddressSpace(pb_istream_t *stream,
-                                   const pb_field_t *field, void **arg);
-  static bool cbDecodeAddress(pb_istream_t *stream, const pb_field_t *field,
-                              void **arg);
-  static bool cbEncodeFoundAddresses(pb_ostream_t *stream,
-                                     const pb_field_t *field, void *const *arg);
+  ProbeContext *_probe = nullptr; // Borrowed only between beginProbe/endProbe.
+  static bool cbDecodeAddressSpace(pb_istream_t *, const pb_field_t *, void **);
+  static bool cbDecodeAddress(pb_istream_t *, const pb_field_t *, void **);
+  static bool cbEncodeFoundAddresses(pb_ostream_t *, const pb_field_t *,
+                                     void *const *);
   // Settings decode buffers
   DecodedSetting _decoded_settings[MAX_I2C_SETTINGS];
   size_t _decoded_settings_count;

@@ -55,7 +55,7 @@ public:
   ws_i2c_probe_err_t ProbeAddresses(ws_i2c_AddressSpace *address_space,
                                     uint32_t *addresses, size_t addresses_count,
                                     ws_i2c_AddressSpaceResult *result,
-                                    uint32_t *found_buf, size_t *found_count);
+                                    uint8_t *found_buf, size_t *found_count);
   static const char *ProbeErrorToString(ws_i2c_probe_err_t err);
   TwoWire *GetBus();
   /*!
