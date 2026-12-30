@@ -14,12 +14,21 @@ any display driver, or non-display flows (add an I2C sensor component, write to 
 display, add another, capture, …) without touching this file.
 
 Step kinds (all optional ``settle_s`` seconds held after the stage):
-  - ``display_add``   i8080/SPI display Add. Fields: name, driver, interface
-                      (i8080|spi), data_pins[], cs, dc, rst, width, height,
-                      rotation, text_size, status_bar. (interface=i8080 uses the
-                      controller's ``display_add_i8080`` builder; otherwise pass
-                      an explicit ``kind`` or ``payload_hex``.)
-  - ``display_write`` Write text to a named display. Fields: name, message.
+  - ``display_add``   Display Add. SPI/I2C displays use the controller's
+                      ``display_add`` builder. Fields: name, display_class
+                      (tft|epd|oled|char_lcd|led_backpack), driver, panel, one
+                      bus block ``spi`` {pin_sck, pin_mosi, pin_cs, pin_dc, ...}
+                      or ``i2c`` {pin_scl, pin_sda, address, ...}, plus the
+                      builder's config fields (width, height, rotation,
+                      text_size, hide_status_bar, mode, rows, columns, ...).
+                      interface=i8080 uses ``display_add_i8080`` (data_pins[],
+                      cs, dc, rst, ...), which needs firmware from before
+                      Wippersnapper_Protobuf#247.
+                      Or pass an explicit ``kind`` or ``payload_hex``.
+  - ``display_write`` Write text to a display added earlier in the sequence.
+                      Fields: name (of that display_add step), message. The
+                      firmware finds the display by interface descriptor, so
+                      the Write reuses the Add's bus block.
   - ``component_add`` / ``inject``  Generic ``ws.signal.BrokerToDevice`` inject —
                       give a controller builder ``kind`` + ``params`` (e.g. an
                       I2C sensor add, once a builder exists) OR raw ``payload_hex``.
@@ -34,39 +43,18 @@ Env: HIL_API_BASE, HIL_API_TOKEN (required); IO_USERNAME/IO_KEY/WIFI_SSID/
 WIFI_PASSWORD (secret values, defaulted to bench values if unset).
 
 Exit 0 iff CHECKIN ok AND every inject published AND every requested capture
-produced an asset.
+produced an asset AND the board did not reboot by itself after checking in.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
 from datetime import datetime, timezone
-
-
-# --- protobuf wire helpers (varint / length-delimited) ----------------------
-def _varint(n: int) -> bytes:
-    out = bytearray()
-    while True:
-        b = n & 0x7F
-        n >>= 7
-        out.append(b | (0x80 if n else 0))
-        if not n:
-            return bytes(out)
-
-
-def _lenfield(field: int, payload: bytes) -> bytes:
-    return _varint((field << 3) | 2) + _varint(len(payload)) + payload
-
-
-def display_write_signal(name: str, message: str) -> bytes:
-    """ws.signal.BrokerToDevice(display=36) -> ws.display.B2D(write=3)
-    -> ws.display.Write{name=1, message=3}."""
-    write = _lenfield(1, name.encode()) + _lenfield(3, message.encode())
-    return _lenfield(36, _lenfield(3, write))
 
 
 # --- HTTP --------------------------------------------------------------------
@@ -81,26 +69,60 @@ def _req(method: str, url: str, token: str, body: bytes | None = None,
 
 
 # --- spec -> stages ----------------------------------------------------------
+# display_add step fields that are not parameters of the controller's builder
+_STEP_KEYS = ("step", "interface", "kind", "payload_hex", "settle_s")
+
+
 def _display_add_stage(step: dict, uid: str) -> dict:
-    interface = step.get("interface", "i8080")
+    has_bus = "spi" in step or "i2c" in step
+    interface = step.get("interface", "" if has_bus else "i8080")
     stage = {"type": "inject_protobuf", "settle_s": step.get("settle_s", 5), "uid": uid}
     if "payload_hex" in step:
         stage["payload_hex"] = step["payload_hex"]
         return stage
     kind = step.get("kind")
     if not kind:
-        if interface == "i8080":
+        if has_bus:
+            kind = "display_add"
+        elif interface == "i8080":
             kind = "display_add_i8080"
         else:
             raise ValueError(
                 f"display_add interface={interface!r} has no built-in builder; "
-                "supply a controller 'kind' or 'payload_hex'")
+                "give an 'spi' or 'i2c' block, a controller 'kind' or 'payload_hex'")
+    if kind == "display_add":
+        stage["kind"] = kind
+        stage["params"] = {k: v for k, v in step.items() if k not in _STEP_KEYS}
+        return stage
     params = {k: step[k] for k in (
         "name", "driver", "data_pins", "cs", "dc", "rst", "sck", "mosi",
         "wr", "rd", "backlight", "power",
         "width", "height", "rotation", "text_size", "status_bar") if k in step}
     stage["kind"] = kind
     stage["params"] = params
+    return stage
+
+
+def _display_write_stage(step: dict, displays: dict[str, dict], message: str,
+                         uid: str) -> dict:
+    """Write to the display an earlier display_add step added."""
+    stage = {"type": "inject_protobuf", "uid": uid,
+             "settle_s": step.get("settle_s", 5)}
+    if "payload_hex" in step:
+        stage["payload_hex"] = step["payload_hex"]
+        return stage
+    if step["name"] not in displays:
+        raise ValueError(f"display_write name={step['name']!r} matches no "
+                         "earlier display_add step")
+    add = displays[step["name"]]
+    bus = {k: add[k] for k in ("spi", "i2c") if k in add}
+    if not bus:
+        raise ValueError(
+            f"display_write name={step['name']!r}: its display_add step has no "
+            "'spi' or 'i2c' block to build the descriptor from (the current "
+            "protobufs have no i8080 descriptor); supply 'payload_hex'")
+    stage["kind"] = "display_write"
+    stage["params"] = {"name": step["name"], "message": message, **bus}
     return stage
 
 
@@ -124,21 +146,20 @@ def build_stages(spec: dict, uid: str, camera_url: str, captures: list[str]) -> 
          "proto": "auto", "soft": True},
     ]
 
+    displays: dict[str, dict] = {}  # display_add steps by name, for writes
     for i, step in enumerate(spec.get("sequence", [])):
         kind = step.get("step")
         if kind == "display_add":
             stages.append(_display_add_stage(step, uid))
+            displays[step.get("name", "")] = step
         elif kind == "display_write":
             # {timestamp} in the message becomes the job-build UTC time — a
             # freshness stamp proving the capture shows THIS run's write, not
             # a stale panel from an earlier flash.
-            message = step["message"].replace(
+            message = step.get("message", "").replace(
                 "{timestamp}",
                 datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
-            stages.append({"type": "inject_protobuf", "uid": uid,
-                           "settle_s": step.get("settle_s", 5),
-                           "payload_hex": display_write_signal(
-                               step["name"], message).hex()})
+            stages.append(_display_write_stage(step, displays, message, uid))
         elif kind in ("inject", "component_add"):
             stage = {"type": "inject_protobuf", "uid": uid,
                      "settle_s": step.get("settle_s", 5)}
@@ -223,9 +244,12 @@ def append_comment(path: str, *, ok: bool, argv: list[str], job_id: str, target:
     cv = "true" if "ok=true" in verdicts.get("CHECKIN_VERDICT", "") else \
          ("false" if "ok=false" in verdicts.get("CHECKIN_VERDICT", "") else "unknown")
     cap = "✅" if proof_imgs else "⚠️"
+    reset = verdicts.get("RESET_AFTER_CHECKIN_VERDICT", "")
+    rebooted = "❌ yes" if "ok=false" in reset else ("no" if reset else "unknown")
     out += ["", f"### {'✅' if ok else '❌'} Display proof — `{spec_name}`", "",
-            "| target | check-in | injects | capture |", "|---|---|---|---|",
-            f"| `{target}` | ok={cv} | {verdicts.get('INJECT_VERDICT','').count('published=true')} published | {cap} |", ""]
+            "| target | check-in | injects | capture | rebooted after check-in |",
+            "|---|---|---|---|---|",
+            f"| `{target}` | ok={cv} | {verdicts.get('INJECT_VERDICT','').count('published=true')} published | {cap} | {rebooted} |", ""]
     if proof_imgs:
         out.append("**Visual proof:**")
         for img in proof_imgs:
@@ -361,8 +385,10 @@ def main() -> int:
                 continue
             if m:
                 transcript_lines.append(m.rstrip("\n"))
-            for key in ("CHECKIN_VERDICT", "INJECT_VERDICT", "DISPLAY_CAPTURE_VERDICT"):
-                if key in m:
+            for key in ("RESET_AFTER_CHECKIN_VERDICT", "CHECKIN_VERDICT",
+                        "INJECT_VERDICT", "DISPLAY_CAPTURE_VERDICT"):
+                # whole name only: CHECKIN_VERDICT is part of the RESET_AFTER_ one
+                if re.search(rf"(?<![A-Z_]){key}", m):
                     verdicts[key] = (verdicts.get(key, "") + m.strip() + "\n")
                     if key == "DISPLAY_CAPTURE_VERDICT":
                         saw_capture += 1
@@ -372,8 +398,13 @@ def main() -> int:
         state = d.get("state", state)
         if state in ("finished", "failed", "cancelled", "error", "timeout"):
             break
-        # all expected verdicts seen -> end the hold so artifacts harvest now
-        if (not ended_hold and "CHECKIN_VERDICT" in verdicts
+        # all expected verdicts seen -> end the hold so artifacts harvest now.
+        # The reboot check runs after the last stage, cancelling before it has
+        # logged its verdict would skip it. It only runs if the check-in passed.
+        checkin = verdicts.get("CHECKIN_VERDICT", "")
+        if (not ended_hold and checkin
+                and ("RESET_AFTER_CHECKIN_VERDICT" in verdicts
+                     or "ok=true" not in checkin)
                 and saw_inject >= n_inject and saw_capture >= n_capture):
             try:
                 _req("POST", f"{base}/v1/jobs/{job_id}/cancel", token, timeout=15)
@@ -435,7 +466,8 @@ def main() -> int:
     injects = [s for s in stages if s["type"] == "inject_protobuf"]
     inject_ok = verdicts.get("INJECT_VERDICT", "").count("published=true") >= len(injects)
     captured_ok = (saw_capture >= len(captures))
-    ok = checkin_ok and inject_ok and captured_ok
+    reset_ok = "ok=false" not in verdicts.get("RESET_AFTER_CHECKIN_VERDICT", "")
+    ok = checkin_ok and inject_ok and captured_ok and reset_ok
 
     run_url = (f"{os.environ.get('GITHUB_SERVER_URL','https://github.com')}/"
                f"{os.environ.get('GITHUB_REPOSITORY','')}/actions/runs/"
@@ -448,7 +480,8 @@ def main() -> int:
                    run_url=run_url)
 
     print(f"RESULT checkin_ok={checkin_ok} injects_ok={inject_ok} "
-          f"captured={saw_capture}/{len(captures)} -> {'PASS' if ok else 'FAIL'}")
+          f"captured={saw_capture}/{len(captures)} no_reboot_ok={reset_ok} "
+          f"-> {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
 
