@@ -197,6 +197,12 @@
 #define WS_MAX_ALT_WIFI_NETWORKS 3 ///< Maximum number of alternative networks
 #define WS_TOPIC_PREFIX_LEN 9      ///< (i.e: "/ws-d2b/")
 
+// Connection retry limits
+#define WS_MQTT_MAX_CONNECTION_ATTEMPTS 5 ///< MQTT attempts per failure budget
+#define WS_MQTT_FAILURES_BEFORE_WIFI_RECOVERY                                  \
+  3                                       ///< Failures before WiFi recovery
+#define WS_WIFI_MAX_CONNECTION_ATTEMPTS 5 ///< WiFi attempts per join sequence
+
 // Forward declarations
 class Wippersnapper_FS;
 class WipperSnapper_LittleFS;

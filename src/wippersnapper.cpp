@@ -868,149 +868,134 @@ void wippersnapper::errorWriteHangV2(const char *error) {
 /*!
     @brief    Checks network and MQTT connectivity. Handles network
               re-connection and mqtt re-establishment.
+    @note     After three MQTT failures, forces WiFi recovery once per call.
+              A successful rejoin resets the MQTT budget; a failed recovery
+              leaves the remaining two MQTT attempts before failure handling.
     @param    initial_connect
                 If true, the FSM operates the initial connection routine with a
    failure mode for sleep mode.
 */
 void wippersnapper::NetworkFSM(bool initial_connect) {
-  Ws->_wdt->feed();
-  // Initial state
-  fsm_net_t fsmNetwork;
-  fsmNetwork = FSM_NET_CHECK_MQTT;
-  int maxAttempts;
+  _wdt->feed();
+  fsm_net_t fsmNetwork = FSM_NET_CHECK_MQTT;
+  uint8_t failed_mqtt_connections = 0;
+  // Keep the recovery allowance consumed even after a rejoin or light sleep.
+  bool hasWiFiRecoveryBeenAttempted = false;
+  bool isWiFiRecoveryActive = false;
+
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
-  // Handle sleep mode network failures
   bool handle_sleep_mode_error =
       initial_connect && _sleep_controller->isSleepEnabled();
+#else
+  (void)initial_connect;
 #endif
+
   while (fsmNetwork != FSM_NET_CONNECTED) {
     switch (fsmNetwork) {
     case FSM_NET_CHECK_MQTT:
-      // WS_DEBUG_PRINTLN("Checking MQTT connection...");
       if (Ws->_mqttV2->connected()) {
-        // WS_DEBUG_PRINTLN("Connected to Adafruit IO!");
-        fsmNetwork = FSM_NET_CONNECTED;
         return;
       }
-      // WS_DEBUG_PRINTLN("Not connected to Adafruit IO!");
       fsmNetwork = FSM_NET_CHECK_NETWORK;
       break;
+
     case FSM_NET_CHECK_NETWORK:
-      // WS_DEBUG_PRINTLN("Checking network connection...");
       if (networkStatus() == WS_NET_CONNECTED) {
         WS_DEBUG_PRINTLN("Connected to WiFi!");
         fsmNetwork = FSM_NET_ESTABLISH_MQTT;
-        break;
+      } else {
+        fsmNetwork = FSM_NET_ESTABLISH_NETWORK;
       }
-      // WS_DEBUG_PRINTLN("Not connected to WiFi!");
-      fsmNetwork = FSM_NET_ESTABLISH_NETWORK;
       break;
-    case FSM_NET_ESTABLISH_NETWORK:
-      // WS_DEBUG_PRINTLN("Establishing network connection...");
+
+    case FSM_NET_ESTABLISH_NETWORK: {
       WS_PRINTER.flush();
-      // Perform a WiFi scan and check if SSID within
-      // secrets.json is within the scanned SSIDs
       WS_DEBUG_PRINT("Performing a WiFi scan for SSID...");
-      switch (check_valid_ssid()) {
+      ws_ssid_scan_t scanResult = check_valid_ssid();
+      _wdt->feed();
+      WS_DEBUG_PRINT("[network] WiFi scan result: ");
+      WS_DEBUG_PRINTLNVAR(scanResult);
+
+      bool did_find_ssid = false;
+      const char *wifiError =
+          "ERROR: Unknown WiFi scan result, rebooting soon...";
+      switch (scanResult) {
       case WS_SSID_SCAN_SSID_FOUND:
+        did_find_ssid = true;
         break;
       case WS_SSID_SCAN_NO_NETWORKS:
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
-        if (handle_sleep_mode_error) {
-          // Returns only after a light sleep wake, retry the connection
-          _sleep_controller->HandleNetFSMFailure();
-          _wdt->feed();
-          fsmNetwork = FSM_NET_CHECK_MQTT;
-          continue;
-        }
-#endif
-        haltErrorV2("ERROR: No WiFi networks found, rebooting soon...",
-                    WS_LED_STATUS_WIFI_CONNECTING);
+        wifiError = "ERROR: No WiFi networks found, rebooting soon...";
         break;
       case WS_SSID_SCAN_SSID_NOT_FOUND:
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
-        if (handle_sleep_mode_error) {
-          // Returns only after a light sleep wake, retry the connection
-          _sleep_controller->HandleNetFSMFailure();
-          _wdt->feed();
-          fsmNetwork = FSM_NET_CHECK_MQTT;
-          continue;
-        }
-#endif
-        haltErrorV2("ERROR: Unable to find WiFi network, rebooting soon...",
-                    WS_LED_STATUS_WIFI_CONNECTING);
+        wifiError = "ERROR: Unable to find WiFi network, rebooting soon...";
         break;
       case WS_SSID_SCAN_NO_IFACE:
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
-        if (handle_sleep_mode_error) {
-          // Returns only after a light sleep wake, retry the connection
-          _sleep_controller->HandleNetFSMFailure();
-          _wdt->feed();
-          fsmNetwork = FSM_NET_CHECK_MQTT;
-          continue;
-        }
-#endif
-        haltErrorV2("ERROR: No network interface defined, rebooting soon...",
-                    WS_LED_STATUS_WIFI_CONNECTING);
+        wifiError = "ERROR: No network interface defined, rebooting soon...";
         break;
       default:
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
-        if (handle_sleep_mode_error) {
-          // Returns only after a light sleep wake, retry the connection
-          _sleep_controller->HandleNetFSMFailure();
-          _wdt->feed();
-          fsmNetwork = FSM_NET_CHECK_MQTT;
-          continue;
-        }
-#endif
-        haltErrorV2("ERROR: Unknown WiFi scan result, rebooting soon...",
-                    WS_LED_STATUS_WIFI_CONNECTING);
         break;
       }
-      // Attempt to connect to wireless network
-      maxAttempts = 5;
-      while (maxAttempts > 0) {
-        // blink before we connect
-        statusLEDBlink(WS_LED_STATUS_WIFI_CONNECTING);
-        _wdt->feed();
-        // attempt to connect
-        WS_DEBUG_PRINT("Connecting to WiFi (attempt #");
-        WS_DEBUG_PRINTVAR(5 - maxAttempts);
-        WS_DEBUG_PRINTLN(")");
-        WS_PRINTER.flush();
-        _wdt->feed();
-        _connect();
-        _wdt->feed();
-        // did we connect?
-        if (networkStatus() == WS_NET_CONNECTED)
-          break;
-        maxAttempts--;
+
+      bool did_join = false;
+      if (did_find_ssid) {
+        for (uint8_t wifiAttempt = 0;
+             wifiAttempt < WS_WIFI_MAX_CONNECTION_ATTEMPTS; ++wifiAttempt) {
+          statusLEDBlink(WS_LED_STATUS_WIFI_CONNECTING);
+          _wdt->feed();
+          WS_DEBUG_PRINT("Connecting to WiFi (attempt #");
+          WS_DEBUG_PRINTVAR(wifiAttempt);
+          WS_DEBUG_PRINTLN(")");
+          WS_PRINTER.flush();
+          _wdt->feed();
+          _connect();
+          _wdt->feed();
+          if (networkStatus() == WS_NET_CONNECTED) {
+            break;
+          }
+        }
+        did_join = networkStatus() == WS_NET_CONNECTED;
+        if (!did_join) {
+          WS_DEBUG_PRINTLN("ERROR: Unable to connect to WiFi!");
+          wifiError = "ERROR: Unable to connect to WiFi, rebooting soon...";
+        }
       }
-      // Validate connection
-      if (networkStatus() != WS_NET_CONNECTED) {
-        WS_DEBUG_PRINTLN("ERROR: Unable to connect to WiFi!");
+
+      if (isWiFiRecoveryActive) {
+        // A failed recovery still gets the remaining MQTT attempts.
+        isWiFiRecoveryActive = false;
+        if (did_join) {
+          failed_mqtt_connections = 0;
+          WS_DEBUG_PRINTLN("[network] recovery=joined failures=0 remaining=5");
+        } else {
+          WS_DEBUG_PRINTLN("[network] recovery=failed failures=3 remaining=2");
+        }
+        fsmNetwork = FSM_NET_ESTABLISH_MQTT;
+        break;
+      }
+
+      if (!did_join) {
 #if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
         if (handle_sleep_mode_error) {
-          // Returns only after a light sleep wake, retry the connection
           _sleep_controller->HandleNetFSMFailure();
           _wdt->feed();
+          failed_mqtt_connections = 0;
+          isWiFiRecoveryActive = false;
           fsmNetwork = FSM_NET_CHECK_MQTT;
           continue;
         }
 #endif
-        haltErrorV2("ERROR: Unable to connect to WiFi, rebooting soon...",
-                    WS_LED_STATUS_WIFI_CONNECTING);
+        haltErrorV2(wifiError, WS_LED_STATUS_WIFI_CONNECTING);
       }
 
       fsmNetwork = FSM_NET_CHECK_NETWORK;
       break;
+    }
+
     case FSM_NET_ESTABLISH_MQTT:
       Ws->_mqttV2->setKeepAliveInterval(_brokerKeepAliveIntervalSeconds);
-      // Attempt to connect
-      maxAttempts = 5;
-      while (maxAttempts > 0) {
+      while (failed_mqtt_connections < WS_MQTT_MAX_CONNECTION_ATTEMPTS) {
         WS_DEBUG_PRINT("Connecting to AIO MQTT (attempt #");
-        WS_DEBUG_PRINTVAR(5 - maxAttempts);
+        WS_DEBUG_PRINTVAR(failed_mqtt_connections);
         WS_DEBUG_PRINTLN(")");
         WS_PRINTER.flush();
         WS_DEBUG_PRINT("WiFi Status: ");
@@ -1021,33 +1006,63 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
         _wdt->feed();
         int8_t mqttRC = Ws->_mqttV2->connect();
         _wdt->feed();
+
         if (mqttRC == WS_MQTT_CONNECTED) {
+          failed_mqtt_connections = 0;
           fsmNetwork = FSM_NET_CHECK_MQTT;
           break;
         }
+
         WS_DEBUG_PRINT("MQTT Connection Error: ");
         WS_DEBUG_PRINTLNVAR(mqttRC);
         WS_DEBUG_PRINTLNVAR(Ws->_mqttV2->connectErrorString(mqttRC));
+        ++failed_mqtt_connections;
+        WS_DEBUG_PRINT("[network] MQTT failures: ");
+        WS_DEBUG_PRINTLNVAR(failed_mqtt_connections);
         WS_DEBUG_PRINTLN(
             "Unable to connect to Adafruit IO MQTT, retrying in 3 seconds...");
         delay(3 * ONE_SECOND_IN_MS);
-        maxAttempts--;
-      }
-      if (fsmNetwork != FSM_NET_CHECK_MQTT) {
-#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
-        if (handle_sleep_mode_error) {
-          // Returns only after a light sleep wake, retry the connection
-          _sleep_controller->HandleNetFSMFailure();
+
+        if (!hasWiFiRecoveryBeenAttempted &&
+            failed_mqtt_connections == WS_MQTT_FAILURES_BEFORE_WIFI_RECOVERY) {
+          hasWiFiRecoveryBeenAttempted = true;
+          isWiFiRecoveryActive = true;
+          WS_DEBUG_PRINTLN("[network] recovery=start failures=3");
           _wdt->feed();
-          fsmNetwork = FSM_NET_CHECK_MQTT;
-          continue;
+          Ws->_mqttV2->disconnect();
+          _wdt->feed();
+          if (!_disconnect(false)) {
+            WS_DEBUG_PRINTLN(
+                "[network] WiFi disconnect unconfirmed; attempting recovery");
+          }
+          _wdt->feed();
+          // Bypass the status gate: WiFi can still report a stale connection.
+          fsmNetwork = FSM_NET_ESTABLISH_NETWORK;
+          break;
         }
-#endif
-        haltErrorV2(
-            "ERROR: Unable to connect to Adafruit.IO MQTT, rebooting soon...",
-            WS_LED_STATUS_MQTT_CONNECTING);
       }
+
+      if (fsmNetwork == FSM_NET_ESTABLISH_NETWORK ||
+          fsmNetwork == FSM_NET_CHECK_MQTT) {
+        break;
+      }
+
+      WS_DEBUG_PRINTLN("[network] mqtt=exhausted failures=5");
+#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_RP2350)
+      if (handle_sleep_mode_error) {
+        _sleep_controller->HandleNetFSMFailure();
+        _wdt->feed();
+        failed_mqtt_connections = 0;
+        isWiFiRecoveryActive = false;
+        fsmNetwork = FSM_NET_CHECK_MQTT;
+        continue;
+      }
+#endif
+      haltErrorV2(
+          "ERROR: Unable to connect to Adafruit.IO MQTT, rebooting soon...",
+          WS_LED_STATUS_MQTT_CONNECTING);
       break;
+
     default:
       break;
     }
