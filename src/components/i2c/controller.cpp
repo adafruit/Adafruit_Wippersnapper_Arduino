@@ -94,6 +94,11 @@ static const I2cSensorFactoryEntry I2cFactorySensor[] PROGMEM = {
         const char *driver_name) -> drvBase * {
        return new drvAs7331(i2c, addr, mux_channel, driver_name);
      }},
+    {"as7343",
+     [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
+        const char *driver_name) -> drvBase * {
+       return new drvAs7343(i2c, addr, mux_channel, driver_name);
+     }},
     {"bmp580",
      [](TwoWire *i2c, uint16_t addr, uint32_t mux_channel,
         const char *driver_name) -> drvBase * {
