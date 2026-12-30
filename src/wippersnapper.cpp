@@ -869,8 +869,8 @@ void wippersnapper::errorWriteHangV2(const char *error) {
     @brief    Checks network and MQTT connectivity. Handles network
               re-connection and mqtt re-establishment.
     @note     After three MQTT failures, forces WiFi recovery once per call.
-              A successful rejoin resets the MQTT budget; a failed recovery
-              leaves the remaining two MQTT attempts before failure handling.
+              Recovery leaves the remaining two MQTT attempts before failure
+              handling, whether WiFi rejoins or not.
     @param    initial_connect
                 If true, the FSM operates the initial connection routine with a
    failure mode for sleep mode.
@@ -961,11 +961,10 @@ void wippersnapper::NetworkFSM(bool initial_connect) {
       }
 
       if (isWiFiRecoveryActive) {
-        // A failed recovery still gets the remaining MQTT attempts.
+        // WiFi recovery never replenishes the MQTT failure budget.
         isWiFiRecoveryActive = false;
         if (did_join) {
-          failed_mqtt_connections = 0;
-          WS_DEBUG_PRINTLN("[network] recovery=joined failures=0 remaining=5");
+          WS_DEBUG_PRINTLN("[network] recovery=joined failures=3 remaining=2");
         } else {
           WS_DEBUG_PRINTLN("[network] recovery=failed failures=3 remaining=2");
         }
