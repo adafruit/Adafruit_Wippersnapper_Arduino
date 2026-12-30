@@ -582,14 +582,13 @@ static bool handleBrokerPayload(pb_istream_t *stream, pb_size_t tag) {
 }
 
 /*!
-    @brief    Called when client receives a message published across the
-                Adafruit IO MQTT /ws-b2d/ "signal topic".
+    @brief    Decodes a BrokerToDevice message and passes it to its component.
     @param    data
                 Data (payload) from MQTT broker.
     @param    len
                 Length of data received from MQTT broker.
 */
-void cbBrokerToDevice(char *data, uint16_t len) {
+static void handleBrokerToDevice(char *data, uint16_t len) {
   WS_DEBUG_PRINTLN("=> New B2D message!");
   // Usable B2D payload capacity: the subscription buffer is allocated with
   // WS_MQTT_BUFFER_SZ bytes (checked in generateWSTopics()), one byte of which
@@ -655,6 +654,70 @@ void cbBrokerToDevice(char *data, uint16_t len) {
     return;
   }
   WS_DEBUG_PRINTLN("[mqtt] B2D decode ok");
+}
+
+/// A BrokerToDevice message waiting for the current handler or publish.
+struct PendingBrokerToDevice {
+  PendingBrokerToDevice *next; ///< Next waiting message, or nullptr
+  uint16_t len;                ///< Length of the message, in bytes
+  char data[];                 ///< Copy of the message
+};
+
+static bool b2dBusy = false; ///< True while handling a message or publishing
+static PendingBrokerToDevice *b2dFirst = nullptr;   ///< Oldest waiting message
+static PendingBrokerToDevice **b2dLast = &b2dFirst; ///< Where the next goes
+
+/*!
+    @brief    Handles the messages that waited, oldest first, then lets new
+              messages be handled as they arrive again.
+    @details  Like handling inside a publish did, this does not stop at a
+              pending components.Add the way ProcessPackets() does.
+*/
+static void finishBrokerToDevice() {
+  while (b2dFirst != nullptr) {
+    PendingBrokerToDevice *pending = b2dFirst;
+    b2dFirst = pending->next;
+    if (b2dFirst == nullptr)
+      b2dLast = &b2dFirst;
+    Ws->_wdt->feed();
+    handleBrokerToDevice(pending->data, pending->len);
+    free(pending);
+  }
+  b2dBusy = false;
+}
+
+/*!
+    @brief    Called when client receives a message published across the
+                Adafruit IO MQTT /ws-b2d/ "signal topic".
+    @details  Publishing waits for the broker's reply, so a new message can
+              arrive inside a publish. Handling it there needs a second
+              envelope on the stack and a second DeviceToBroker message on the
+              heap, which the ESP8266 does not have. It is copied and handled
+              once the current handler or publish is done.
+    @param    data
+                Data (payload) from MQTT broker.
+    @param    len
+                Length of data received from MQTT broker.
+*/
+void cbBrokerToDevice(char *data, uint16_t len) {
+  if (b2dBusy) {
+    PendingBrokerToDevice *pending =
+        (PendingBrokerToDevice *)malloc(sizeof(PendingBrokerToDevice) + len);
+    if (pending == nullptr) {
+      WS_DEBUG_PRINTLN("[mqtt] RX ERROR: No memory to keep B2D message");
+      return;
+    }
+    pending->next = nullptr;
+    pending->len = len;
+    memcpy(pending->data, data, len);
+    *b2dLast = pending;
+    b2dLast = &pending->next;
+    return;
+  }
+
+  b2dBusy = true;
+  handleBrokerToDevice(data, len);
+  finishBrokerToDevice();
 }
 
 /*!
@@ -1257,11 +1320,17 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
 #endif
   // Attempt to publish the signal message to the broker
   WS_DEBUG_PRINTLN("Publishing signal message to broker...");
+  // BrokerToDevice messages that arrive during the publish wait until it is
+  // done and its memory is freed
+  bool was_busy = b2dBusy;
+  b2dBusy = true;
   if (!Ws->_mqttV2->publish(Ws->_topicD2b, msgBuf, szMessageBuf, 1)) {
     WS_DEBUG_PRINT("[mqtt] TX ERROR: D2B publish failed size=");
     WS_DEBUG_PRINTVAR((uint32_t)szMessageBuf);
     printD2bTag(which_payload);
     free(msg);
+    if (!was_busy)
+      finishBrokerToDevice();
     return false;
   }
 
@@ -1272,6 +1341,8 @@ bool wippersnapper::PublishD2b(pb_size_t which_payload, void *payload) {
   WS_DEBUG_PRINTLNVAR((uint32_t)szMessageBuf);
   // Free the allocated message's memory
   free(msg);
+  if (!was_busy)
+    finishBrokerToDevice();
   return true;
 }
 
