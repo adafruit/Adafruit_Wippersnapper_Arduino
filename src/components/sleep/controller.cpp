@@ -495,6 +495,11 @@ bool SleepController::publishMsgGoodnight() {
     @brief  Enters the configured sleep mode.
 */
 void SleepController::StartSleep() {
+  // loopSleep() leaves EPD refreshes to here, so that they don't eat into its
+  // run duration or drop MQTT before the sensors have published. Must come
+  // before external components lose power.
+  Ws->_display_controller->flush();
+
   // Set current time before entering sleep
   _sleep_hardware->SetSleepEnterTime();
 
