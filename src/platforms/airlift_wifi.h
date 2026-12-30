@@ -28,15 +28,9 @@
 #include "WiFiNINA.h"
 #include "wippersnapper.h"
 
-#if defined(ARDUINO_ADAFRUIT_FRUITJAM_RP2350)
 #define NINAFWVER                                                              \
-  "3.3.0" /*!< Fruit Jam's ESP32-C6 requires nina-fw version 3.3.0+ to work    \
-             with this library. */
-#else
-#define NINAFWVER                                                              \
-  "2.0.0-rc.0+adafruit" /*!< min. nina-fw version compatible with this         \
-                           library. */
-#endif
+  "3.3.0" /*!< min. nina-fw version compatible with this library. Older        \
+             versions drop the connection and run out of sockets. */
 #define AIRLIFT_CONNECT_TIMEOUT_MS 20000   /*!< Connection timeout (in ms) */
 #define AIRLIFT_CONNECT_RETRY_DELAY_MS 200 /*!< delay time between retries. */
 
